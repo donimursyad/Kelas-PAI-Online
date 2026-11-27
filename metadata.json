@@ -1,0 +1,6 @@
+{
+  "name": "Kelas PAI Digital",
+  "description": "Platform pembelajaran, penilaian, dan pengelolaan kelas Pendidikan Agama Islam & Budi Pekerti tingkat SMA.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
