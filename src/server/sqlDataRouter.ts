@@ -35,7 +35,7 @@ export interface SqlRouterDeps {
   ) => void;
 }
 
-const OWNER_EMAILS = new Set(['donimursyad90@gmail.com', 'selancarjaya90@gmail.com']);
+const OWNER_EMAILS = new Set(['donimursyad90@gmail.com']);
 const SHARED_CACHE_TTL_MS = 30_000;
 
 interface TeacherSharedCache {

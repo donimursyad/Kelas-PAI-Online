@@ -1150,7 +1150,7 @@ export function createExpressAppSync(): express.Express {
   const isCallerAuthorizedTeacher = async (caller: { uid: string; email: string; emailVerified: boolean }): Promise<boolean> => {
     if (!caller || !caller.emailVerified) return false;
     const emailLower = caller.email.toLowerCase();
-    if (emailLower === 'donimursyad90@gmail.com' || emailLower === 'selancarjaya90@gmail.com') {
+    if (emailLower === 'donimursyad90@gmail.com') {
       return true;
     }
     try {
@@ -5353,9 +5353,7 @@ export function createExpressAppSync(): express.Express {
       }
 
       const isBootstrappedOwner =
-        (caller.email === 'donimursyad90@gmail.com' ||
-          caller.email === 'selancarjaya90@gmail.com') &&
-        caller.emailVerified;
+        caller.email === 'donimursyad90@gmail.com' && caller.emailVerified;
       let isTeacherOrAdmin = isBootstrappedOwner;
       if (!isTeacherOrAdmin && vaultState.teacherAuthByUid?.[caller.uid]?.status === 'ACTIVE') {
         isTeacherOrAdmin = true;
@@ -6516,8 +6514,7 @@ export function createExpressAppSync(): express.Express {
     let resolvedRole: 'OWNER' | 'GURU' | 'SISWA' = 'SISWA';
     if (reqRoleRaw === 'OWNER' || reqRoleRaw === 'GURU') {
       const emailLower = verified.email.toLowerCase();
-      const isOwner =
-        emailLower === 'donimursyad90@gmail.com' || emailLower === 'selancarjaya90@gmail.com';
+      const isOwner = emailLower === 'donimursyad90@gmail.com';
       const isAdminOrTeacher = await isCallerAuthorizedTeacher(verified);
       if (isAdminOrTeacher && verified.emailVerified) {
         resolvedRole = isOwner ? 'OWNER' : 'GURU';

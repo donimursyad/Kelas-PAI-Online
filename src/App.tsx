@@ -364,8 +364,7 @@ export default function App() {
 
       try {
         const emailLower = (fbUser.email || '').toLowerCase();
-        const isBootstrappedOwner =
-          emailLower === 'donimursyad90@gmail.com' || emailLower === 'selancarjaya90@gmail.com';
+        const isBootstrappedOwner = emailLower === 'donimursyad90@gmail.com';
         let isTeacher = isBootstrappedOwner;
 
         if (!isTeacher) {
@@ -1401,9 +1400,7 @@ export default function App() {
       const unsubRooms = subscribeTeacherChatRooms(session.teacherOwnerUid, setChatRooms);
       const callerEmailLower = (session.email || '').toLowerCase();
       const isBootstrappedOwner =
-        session.role === 'OWNER' &&
-        (callerEmailLower === 'donimursyad90@gmail.com' ||
-          callerEmailLower === 'selancarjaya90@gmail.com');
+        session.role === 'OWNER' && callerEmailLower === 'donimursyad90@gmail.com';
       const teacherUid = session.teacherOwnerUid;
 
       const deltaCursors: Record<string, number> = {
