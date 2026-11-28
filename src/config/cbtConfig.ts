@@ -26,7 +26,7 @@ export interface CbtGlobalConfig {
 export const CBT_CONFIG: CbtGlobalConfig = {
   shuffleQuestions: false,
   shuffleOptions: false,
-  showExplanationImmediatelyInPractice: true,
+  showExplanationImmediatelyInPractice: false,
   showExplanationOnPracticeResult: true,
   hideExplanationInUh: true,
   uhWarningThresholdSeconds: 300,
