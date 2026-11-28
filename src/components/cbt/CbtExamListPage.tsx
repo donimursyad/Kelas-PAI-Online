@@ -139,7 +139,7 @@ export function CbtExamListPage({
               </span>
             ) : isPractice ? (
               <span>
-                Bisa diulang kapan saja · Pembahasan langsung tampil tiap jawaban · Tidak masuk rapor.
+                Bisa diulang kapan saja · Pembahasan tampil setelah selesai dikumpulkan · Tidak masuk rapor.
               </span>
             ) : item.eligibleRemedial ? (
               <span className="font-semibold text-amber-800">

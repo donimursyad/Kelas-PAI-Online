@@ -100,8 +100,8 @@ export function CbtInstructionsPage({
                   nilai rapor.
                 </li>
                 <li>
-                  Setelah memilih jawaban, keterangan benar/salah beserta pembahasan singkat akan
-                  langsung ditampilkan.
+                  Setelah latihan dikumpulkan, Anda bisa melihat jawaban benar beserta pembahasannya
+                  di halaman hasil.
                 </li>
               </>
             )}
