@@ -80,7 +80,7 @@ export function CbtQuestionPage({
   const isLast = currentIndex === questions.length - 1;
 
   return (
-    <div id="cbt-soal-atas" className="mx-auto max-w-3xl scroll-mt-24 space-y-4 px-3.5 py-5 pb-20 sm:px-6 sm:py-6">
+    <div id="cbt-soal-atas" className="mx-auto max-w-3xl scroll-mt-24 space-y-4 px-3.5 py-5 pb-20 sm:px-6 sm:py-6 lg:grid lg:max-w-5xl lg:grid-cols-[minmax(0,1fr)_280px] lg:items-start lg:gap-5 lg:space-y-0">
       {showFiveMinWarning && (
         <div
           role="alert"
@@ -94,16 +94,18 @@ export function CbtQuestionPage({
         </div>
       )}
 
-      {/* Panel Nomor Soal diletakkan di atas kartu soal dan dapat dibuka/tutup */}
-      <CbtQuestionNavPanel
-        questions={questions}
-        currentIndex={currentIndex}
-        answers={answers}
-        flaggedIds={flaggedIds}
-        isOpen={navPanelOpen}
-        onToggleOpen={onToggleNavPanel}
-        onJumpToIndex={onJumpToIndex}
-      />
+      {/* Panel Nomor Soal: di samping kartu soal di laptop, di atas kartu soal di HP */}
+      <div className="lg:col-start-2 lg:row-start-1 lg:sticky lg:top-24">
+        <CbtQuestionNavPanel
+          questions={questions}
+          currentIndex={currentIndex}
+          answers={answers}
+          flaggedIds={flaggedIds}
+          isOpen={navPanelOpen}
+          onToggleOpen={onToggleNavPanel}
+          onJumpToIndex={onJumpToIndex}
+        />
+      </div>
 
       {/* Kartu 1 Soal per Layar */}
       <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">

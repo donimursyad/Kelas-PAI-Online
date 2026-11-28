@@ -2371,25 +2371,28 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
         sendError(res, 401, 'ERR_UNAUTHORIZED', 'Sesi tidak valid.');
         return;
       }
-      const { readNotifIds = [], directNotifIdsToMark = [] } = req.body as {
+      const { readNotifIds = [], directNotifIdsToMark = [], markAll = false } = req.body as {
         readNotifIds?: string[];
         directNotifIdsToMark?: string[];
+        markAll?: boolean;
       };
       const boundedIds = Array.from(new Set(readNotifIds)).slice(-100);
       const nowIso = new Date().toISOString();
 
       await db
-        .insert(schema.notificationReadStates)
-        .values({
-          uid: caller.uid,
-          lastReadAtIso: nowIso,
-          readNotifIds: boundedIds,
-          updatedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: schema.notificationReadStates.uid,
-          set: { lastReadAtIso: nowIso, readNotifIds: boundedIds, updatedAt: new Date() },
-        });
+          .insert(schema.notificationReadStates)
+          .values({
+            uid: caller.uid,
+            lastReadAtIso: markAll ? nowIso : null,
+            readNotifIds: boundedIds,
+            updatedAt: new Date(),
+          })
+          .onConflictDoUpdate({
+            target: schema.notificationReadStates.uid,
+            set: markAll
+              ? { lastReadAtIso: nowIso, readNotifIds: boundedIds, updatedAt: new Date() }
+              : { readNotifIds: boundedIds, updatedAt: new Date() },
+          });
 
       if (Array.isArray(directNotifIdsToMark) && directNotifIdsToMark.length > 0) {
         await db

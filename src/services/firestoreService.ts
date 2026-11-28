@@ -309,11 +309,21 @@ function createRealtimeSubscription(params: {
 
   void triggerFetch();
 
+  // Sinyal perubahan digabung: beberapa perubahan yang datang berdekatan hanya memicu satu muat ulang
+  let pendingFetchTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleFetch = () => {
+    if (pendingFetchTimer) return;
+    pendingFetchTimer = setTimeout(() => {
+      pendingFetchTimer = null;
+      void triggerFetch();
+    }, 2500);
+  };
+
   const unsubSignal = subscribeRealtimeSignals(params.domains, () => {
-    void triggerFetch();
+    scheduleFetch();
   });
 
-  const intervalMs = params.pollIntervalMs ?? 60_000;
+  const intervalMs = params.pollIntervalMs ?? 300_000;
   const timer =
     intervalMs > 0
       ? setInterval(() => {
@@ -333,6 +343,7 @@ function createRealtimeSubscription(params: {
 
   return () => {
     disposed = true;
+    if (pendingFetchTimer) clearTimeout(pendingFetchTimer);
     unsubSignal();
     if (timer) clearInterval(timer);
     if (typeof document !== 'undefined') {
@@ -1233,7 +1244,7 @@ export function subscribeTeacherChatRooms(
   const qs = new URLSearchParams({ teacherUid });
   return createNeonLiveOrFallbackSubscription<ChatRoomRecord>({
     domains: ['chatRooms', 'chatMessages'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchSealedQuery: () =>
       sqlApiJson<SealedLiveQuery<ChatRoomRecord>>('/api/neon-realtime/live/chat-rooms', {
         method: 'POST',
@@ -1261,7 +1272,7 @@ export function subscribeStudentChatRooms(
 
   return createNeonLiveOrFallbackSubscription<ChatRoomRecord>({
     domains: ['chatRooms', 'chatMessages'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchSealedQuery: () =>
       sqlApiJson<SealedLiveQuery<ChatRoomRecord>>('/api/neon-realtime/live/chat-rooms', {
         method: 'POST',
@@ -1369,7 +1380,7 @@ export function subscribeTeacherNotifications(
   const qs = new URLSearchParams({ mode: 'teacher', teacherUid });
   return createNeonLiveOrFallbackSubscription<NotificationRecord>({
     domains: ['notifications'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchSealedQuery: () =>
       sqlApiJson<SealedLiveQuery<NotificationRecord>>('/api/neon-realtime/live/notifications', {
         method: 'POST',
@@ -1409,7 +1420,7 @@ export function subscribeStudentNotifications(
 
   return createNeonLiveOrFallbackSubscription<NotificationRecord>({
     domains: ['notifications'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchSealedQuery: () =>
       sqlApiJson<SealedLiveQuery<NotificationRecord>>('/api/neon-realtime/live/notifications', {
         method: 'POST',
@@ -1442,7 +1453,7 @@ export function subscribeNotificationReadState(
   if (!uid) return () => {};
   return createRealtimeSubscription({
     domains: ['notifications'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchFn: async () => {
       const data = await sqlApiJson<{ state?: NotificationReadStateRecord | null }>(
         '/api/db/notifications/read-state'
@@ -1467,13 +1478,14 @@ export async function createNotificationInFirestore(notif: NotificationRecord): 
 export async function upsertNotificationReadStateInFirestore(
   uid: string,
   readNotifIds: string[],
-  directNotifIdsToMark?: string[]
+  directNotifIdsToMark?: string[],
+  markAll?: boolean
 ): Promise<void> {
   if (!uid) return;
   try {
     await sqlApiJson('/api/db/notifications/read-state', {
       method: 'POST',
-      body: { readNotifIds, directNotifIdsToMark },
+      body: { readNotifIds, directNotifIdsToMark, markAll: Boolean(markAll) },
     });
   } catch (err) {
     console.warn('upsertNotificationReadStateInFirestore warning:', err);
@@ -1492,7 +1504,7 @@ export function subscribeTeacherSeasonalPrograms(
   const qs = new URLSearchParams({ teacherUid });
   return createRealtimeSubscription({
     domains: ['seasonalPrograms'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchFn: async () => {
       const data = await sqlApiJson<{ programs?: SeasonalProgramRecord[] }>(
         `/api/db/seasonal/data?${qs.toString()}`
@@ -1511,7 +1523,7 @@ export function subscribeStudentSeasonalPrograms(
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   return createRealtimeSubscription({
     domains: ['seasonalPrograms'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchFn: async () => {
       const data = await sqlApiJson<{ programs?: SeasonalProgramRecord[] }>(
         `/api/db/seasonal/data${suffix}`
@@ -1529,7 +1541,7 @@ export function subscribeTeacherSeasonalJournals(
   const qs = new URLSearchParams({ teacherUid });
   return createRealtimeSubscription({
     domains: ['seasonalJournals'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchFn: async () => {
       const data = await sqlApiJson<{ journals?: SeasonalJournalEntryRecord[] }>(
         `/api/db/seasonal/data?${qs.toString()}`
@@ -1546,7 +1558,7 @@ export function subscribeStudentSeasonalJournals(
   if (!studentUid) return () => {};
   return createRealtimeSubscription({
     domains: ['seasonalJournals'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchFn: async () => {
       const data = await sqlApiJson<{ journals?: SeasonalJournalEntryRecord[] }>(
         '/api/db/seasonal/data'
@@ -1564,7 +1576,7 @@ export function subscribeTeacherSeasonalReports(
   const qs = new URLSearchParams({ teacherUid });
   return createRealtimeSubscription({
     domains: ['seasonalReports'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchFn: async () => {
       const data = await sqlApiJson<{ reports?: SeasonalReportSubmissionRecord[] }>(
         `/api/db/seasonal/data?${qs.toString()}`
@@ -1581,7 +1593,7 @@ export function subscribeStudentSeasonalReports(
   if (!studentUid) return () => {};
   return createRealtimeSubscription({
     domains: ['seasonalReports'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchFn: async () => {
       const data = await sqlApiJson<{ reports?: SeasonalReportSubmissionRecord[] }>(
         '/api/db/seasonal/data'
@@ -1699,7 +1711,7 @@ export function subscribeTeacherAttendanceSessions(
   const qs = new URLSearchParams({ teacherUid });
   return createRealtimeSubscription({
     domains: ['attendanceSessions', 'attendanceEntries'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchFn: async () => {
       const data = await sqlApiJson<{ sessions?: AttendanceSessionRecord[] }>(
         `/api/db/attendance/data?${qs.toString()}`
@@ -1717,7 +1729,7 @@ export function subscribeTeacherAttendanceEntries(
   const qs = new URLSearchParams({ teacherUid });
   return createRealtimeSubscription({
     domains: ['attendanceEntries', 'attendanceSessions'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchFn: async () => {
       const data = await sqlApiJson<{ entries?: AttendanceEntryRecord[] }>(
         `/api/db/attendance/data?${qs.toString()}`
@@ -1734,7 +1746,7 @@ export function subscribeStudentAttendanceEntries(
   if (!studentUid) return () => {};
   return createRealtimeSubscription({
     domains: ['attendanceEntries'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchFn: async () => {
       const data = await sqlApiJson<{ entries?: AttendanceEntryRecord[] }>(
         '/api/db/attendance/data'
@@ -1779,7 +1791,7 @@ export function subscribeTeacherTahfidzTargets(
   const qs = new URLSearchParams({ teacherUid });
   return createRealtimeSubscription({
     domains: ['tahfidzTargets'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchFn: async () => {
       const data = await sqlApiJson<{ targets?: TahfidzTargetRecord[] }>(
         `/api/db/tahfidz/data?${qs.toString()}`
@@ -1798,7 +1810,7 @@ export function subscribeStudentTahfidzTargets(
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   return createRealtimeSubscription({
     domains: ['tahfidzTargets'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchFn: async () => {
       const data = await sqlApiJson<{ targets?: TahfidzTargetRecord[] }>(
         `/api/db/tahfidz/data${suffix}`
@@ -1816,7 +1828,7 @@ export function subscribeTeacherTahfidzSubmissions(
   const qs = new URLSearchParams({ teacherUid });
   return createRealtimeSubscription({
     domains: ['tahfidzSubmissions'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchFn: async () => {
       const data = await sqlApiJson<{ submissions?: TahfidzSubmissionRecord[] }>(
         `/api/db/tahfidz/data?${qs.toString()}`
@@ -1833,7 +1845,7 @@ export function subscribeStudentTahfidzSubmissions(
   if (!studentUid) return () => {};
   return createRealtimeSubscription({
     domains: ['tahfidzSubmissions'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchFn: async () => {
       const data = await sqlApiJson<{ submissions?: TahfidzSubmissionRecord[] }>(
         '/api/db/tahfidz/data'
@@ -1993,7 +2005,7 @@ export function subscribeStudentDirectNotifications(
   });
   return createRealtimeSubscription({
     domains: ['notifications'],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchFn: async () => {
       const data = await sqlApiJson<{ items?: NotificationRecord[] }>(
         `/api/db/notifications?${qs.toString()}`
@@ -2151,7 +2163,7 @@ export function subscribeTeacherCollectionDelta<T>(params: {
 
   return createRealtimeSubscription({
     domains: [mappedDomain],
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 300_000,
     fetchFn: async () => {
       const qs = new URLSearchParams({
         teacherUid: params.teacherUid,

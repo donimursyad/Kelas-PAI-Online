@@ -817,26 +817,6 @@ export function TeacherWorkspace({
               </div>
             </div>
 
-            <NotificationBell
-              role={session.role}
-              uid={session.uid}
-              teacherUid={handlers.teacherUid}
-              isSimulation={session.isSimulation}
-              notifications={notifications}
-              readState={notificationReadState}
-              activeClasses={activeClasses}
-              variant="sidebar"
-              onOpenNotificationsModal={onRefreshNotifications}
-              onMarkAllRead={async (ids, directIds) => {
-                await onMarkAllNotificationsRead?.(ids, directIds);
-              }}
-              onMarkSingleRead={async (n) => {
-                await onMarkSingleNotificationRead?.(n);
-              }}
-              onSelectNotificationTarget={handleNotificationTargetNavigate}
-              onSendAnnouncement={onSendAnnouncement}
-              onNotify={handlers.onNotify}
-            />
 
             <p className="px-3 pb-1.5 text-[11px] font-extrabold text-[#14274e]/55">
               Menu Akademik

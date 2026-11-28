@@ -238,6 +238,7 @@ export default function App() {
   const [broadcastStudentNotifs, setBroadcastStudentNotifs] = useState<NotificationRecord[]>([]);
   const [notificationReadState, setNotificationReadState] =
     useState<NotificationReadStateRecord | null>(null);
+  const [notificationReadStateReady, setNotificationReadStateReady] = useState(false);
   const [simulationMessagesByRoom, setSimulationMessagesByRoom] = useState<
     Record<string, ChatMessageRecord[]>
   >({});
@@ -1237,6 +1238,7 @@ export default function App() {
     setDirectStudentNotifs([]);
     setBroadcastStudentNotifs([]);
     setNotificationReadState(null);
+        setNotificationReadStateReady(false);
     setSimulationMessagesByRoom({});
     setSeasonalPrograms([]);
     setSeasonalJournals([]);
@@ -1487,6 +1489,7 @@ export default function App() {
       setDirectStudentNotifs([]);
       setBroadcastStudentNotifs([]);
       setNotificationReadState(null);
+        setNotificationReadStateReady(false);
       setSeasonalPrograms([]);
       setSeasonalJournals([]);
       setSeasonalReports([]);
@@ -1547,7 +1550,10 @@ export default function App() {
       return;
     }
 
-    const unsubRead = subscribeNotificationReadState(session.uid, setNotificationReadState);
+    const unsubRead = subscribeNotificationReadState(session.uid, (st) => {
+      setNotificationReadState(st);
+      setNotificationReadStateReady(true);
+    });
 
     if (session.role === 'OWNER' || session.role === 'GURU') {
       const unsubRooms = subscribeTeacherChatRooms(session.teacherOwnerUid, setChatRooms);
@@ -2279,7 +2285,7 @@ export default function App() {
         );
       }
       if (!session.isSimulation) {
-        await upsertNotificationReadStateInFirestore(session.uid, mergedIds, directUserNotifIds);
+        await upsertNotificationReadStateInFirestore(session.uid, mergedIds, directUserNotifIds, true);
       }
     },
     [session, notificationReadState]
@@ -4748,7 +4754,7 @@ export default function App() {
           chatRooms={chatRooms}
           simulationMessagesByRoom={simulationMessagesByRoom}
           notifications={notifications}
-          notificationReadState={notificationReadState}
+          notificationReadState={notificationReadStateReady ? notificationReadState : undefined}
           seasonalPrograms={seasonalPrograms}
           seasonalJournals={seasonalJournals}
           seasonalReports={seasonalReports}
@@ -5073,7 +5079,7 @@ export default function App() {
           chatRooms={chatRooms}
           simulationMessagesByRoom={simulationMessagesByRoom}
           notifications={notifications}
-          notificationReadState={notificationReadState}
+          notificationReadState={notificationReadStateReady ? notificationReadState : undefined}
           seasonalPrograms={seasonalPrograms}
           seasonalJournals={seasonalJournals}
           seasonalReports={seasonalReports}

@@ -45,10 +45,10 @@ export function CbtHeader({
           )}
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11px] font-bold text-slate-500">
-              <span>CBT Pendidikan Agama Islam</span>
+              <span className="hidden sm:inline">CBT Pendidikan Agama Islam</span>
               {mode && (
                 <>
-                  <span>·</span>
+                  <span className="hidden sm:inline">·</span>
                   <span className={mode === 'UH' ? 'text-[#14274e]' : 'text-[#059669]'}>
                     {mode === 'LATIHAN'
                       ? 'Mode Latihan Soal'

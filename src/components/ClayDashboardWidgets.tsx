@@ -353,7 +353,7 @@ export function WorkspaceDesktopHeader({
   gradeLevel?: GradeLevel;
   isSimulation: boolean;
   notifications: NotificationRecord[];
-  readState: NotificationReadStateRecord | null;
+  readState: NotificationReadStateRecord | null | undefined;
   activeClasses?: SchoolClassRecord[];
   onMarkAllRead: (notifIds: string[], directUserNotifIds: string[]) => Promise<void>;
   onMarkSingleRead: (notif: NotificationRecord) => Promise<void>;

@@ -40,7 +40,7 @@ export interface NotificationBellProps {
   gradeLevel?: GradeLevel;
   isSimulation: boolean;
   notifications: NotificationRecord[];
-  readState: NotificationReadStateRecord | null;
+  readState: NotificationReadStateRecord | null | undefined;
   activeClasses?: SchoolClassRecord[];
   variant?: 'header' | 'sidebar';
   onMarkAllRead: (notifIds: string[], directUserNotifIds: string[]) => Promise<void>;
@@ -60,8 +60,9 @@ export interface NotificationBellProps {
 export function isNotificationUnread(
   notif: NotificationRecord,
   uid: string,
-  readState: NotificationReadStateRecord | null
+  readState: NotificationReadStateRecord | null | undefined
 ): boolean {
+  if (readState === undefined) return false;
   if (notif.senderUid === uid) return false;
   if (notif.recipientScope === 'USER' && notif.isRead) return false;
   if (readState?.readNotifIds?.includes(notif.notifId)) return false;

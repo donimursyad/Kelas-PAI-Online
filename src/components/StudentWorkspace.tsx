@@ -958,27 +958,6 @@ export function StudentWorkspace({
                 </div>
               </div>
 
-              <NotificationBell
-                role={session.role}
-                uid={session.uid}
-                teacherUid={session.teacherOwnerUid}
-                studentId={student.studentId}
-                classId={activeClassId}
-                gradeLevel={activeGradeLevel}
-                isSimulation={session.isSimulation}
-                notifications={notifications}
-                readState={notificationReadState}
-                variant="sidebar"
-                onOpenNotificationsModal={onRefreshNotifications}
-                onMarkAllRead={async (ids, directIds) => {
-                  await onMarkAllNotificationsRead?.(ids, directIds);
-                }}
-                onMarkSingleRead={async (n) => {
-                  await onMarkSingleNotificationRead?.(n);
-                }}
-                onSelectNotificationTarget={handleNotificationTargetNavigate}
-                onNotify={onNotify}
-              />
 
               <p className="px-3 pb-1.5 text-[11px] font-extrabold text-[#14274e]/55">
                 Menu Belajar Siswa
