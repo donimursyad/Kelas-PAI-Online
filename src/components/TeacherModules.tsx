@@ -1234,7 +1234,7 @@ export function AssessmentsModule({
 }: {
   data: PaiWorkspaceData;
   handlers: WorkspaceHandlers;
-  focusTarget?: { assessmentId: string; classId?: string } | null;
+  focusTarget?: { assessmentId: string; classId?: string; studentId?: string } | null;
   onFocusHandled?: () => void;
 }) {
   const [gradeFilter, setGradeFilter] = useState<GradeLevel>('X');
@@ -1303,6 +1303,8 @@ export function AssessmentsModule({
   >({});
   const [savingInlineKey, setSavingInlineKey] = useState<string | null>(null);
 
+  const [highlightStudentId, setHighlightStudentId] = useState('');
+
   // Saat notifikasi tugas diklik, langsung buka pengumpulan tugas yang dimaksud
   useEffect(() => {
     if (!focusTarget) return;
@@ -1313,9 +1315,25 @@ export function AssessmentsModule({
       setInspectAss(targetAss);
       setInspectClassId(focusTarget.classId || '');
       setInspectFilter('ALL');
+      setHighlightStudentId(focusTarget.studentId || '');
     }
     onFocusHandled?.();
   }, [focusTarget]);
+
+  // Gulir ke baris siswa yang dimaksud, lalu sorotan dihapus setelah beberapa detik
+  useEffect(() => {
+    if (!inspectAss || !highlightStudentId) return;
+    const scrollTimer = window.setTimeout(() => {
+      document
+        .getElementById(`inspect-row-${highlightStudentId}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 250);
+    const clearTimer = window.setTimeout(() => setHighlightStudentId(''), 4000);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [inspectAss, inspectClassId, highlightStudentId]);
   const [revisionPromptSub, setRevisionPromptSub] = useState<SubmissionRecord | null>(null);
   const [revisionNoteText, setRevisionNoteText] = useState('');
 
@@ -4144,7 +4162,15 @@ export function AssessmentsModule({
                 : null;
 
             return (
-              <div key={stu.studentId} className="space-y-2.5 p-3.5 text-xs">
+              <div
+                key={stu.studentId}
+                id={`inspect-row-${stu.studentId}`}
+                className={`space-y-2.5 p-3.5 text-xs ${
+                  highlightStudentId === stu.studentId
+                    ? 'rounded-xl bg-[#ecfdf5] ring-2 ring-[#059669]'
+                    : ''
+                }`}
+              >
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">

@@ -4832,7 +4832,7 @@ export default function App() {
               title: 'Pengumpulan Tugas Baru',
               body: `${activeStudentRecord.fullName} mengumpulkan ${taskAss?.title || 'tugas'}.`,
               targetTab: 'TUGAS_UH',
-              targetRefId: normalizedSubmission.assessmentId,
+              targetRefId: `${normalizedSubmission.assessmentId}|${normalizedSubmission.studentId}`,
             });
             if (!session.isSimulation) {
               void emitRealtimeSyncSignal({

@@ -223,6 +223,7 @@ export function TeacherWorkspace({
   const [focusAssessment, setFocusAssessment] = useState<{
     assessmentId: string;
     classId?: string;
+    studentId?: string;
   } | null>(null);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [seedingBusy, setSeedingBusy] = useState(false);
@@ -608,7 +609,8 @@ export function TeacherWorkspace({
     }
     if (notif.targetTab === 'TUGAS_UH' || notif.category === 'TUGAS' || notif.category === 'UH') {
       if (notif.targetRefId) {
-        setFocusAssessment({ assessmentId: notif.targetRefId, classId: notif.classId });
+        const [assessmentId, studentId] = notif.targetRefId.split('|');
+        setFocusAssessment({ assessmentId, classId: notif.classId, studentId });
       }
       handleSelectMenu('TUGAS_UH');
       return;
