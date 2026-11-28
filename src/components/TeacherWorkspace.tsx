@@ -1071,6 +1071,28 @@ export function TeacherWorkspace({
           {/* 1. DASBOR GURU (3D Pastel Clay Layout) */}
           {activeMenu === 'DASBOR' && (
             <div>
+            {/* Karakter 3D Clay: dipindahkan ke paling atas dasbor */}
+                <div className="mb-5">
+                  <ClayCharacterTipCard
+                    role="TEACHER"
+                    gender={teacherGender}
+                    altName={activeTeacherRecord?.fullName || session.displayName}
+                    tipTitle={
+                      pendingTahfidzCount > 0
+                        ? 'Tips Pembinaan Hafalan'
+                        : 'Tips Pengelolaan Guru'
+                    }
+                    tipBody={
+                      pendingTahfidzCount > 0
+                        ? `Terdapat ${pendingTahfidzCount} setoran hafalan siswa menunggu penilaian. Beri catatan apresiasi agar semangat murajaah siswa terus terjaga.`
+                        : 'Sematkan tugas terbaik siswa sebagai Portofolio agar berkas tetap tersimpan permanen setelah pembersihan semester.'
+                    }
+                    tipActionLabel={pendingTahfidzCount > 0 ? 'Nilai Hafalan' : 'Lihat Nilai'}
+                    onTipAction={() =>
+                      handleSelectMenu(pendingTahfidzCount > 0 ? 'HAFALAN' : 'NILAI_RAPOR')
+                    }
+                  />
+                </div>
               <div className="lg:hidden">
                 <PageHeader
                   kicker={`TAHUN AJARAN ${activeSemester?.academicYearLabel || '2026/2027'} • ${activeSemester?.term || 'GANJIL'}`}
@@ -1394,27 +1416,6 @@ export function TeacherWorkspace({
                   )}
                 </div>
 
-                <div className="lg:col-span-5">
-                  <ClayCharacterTipCard
-                    role="TEACHER"
-                    gender={teacherGender}
-                    altName={activeTeacherRecord?.fullName || session.displayName}
-                    tipTitle={
-                      pendingTahfidzCount > 0
-                        ? 'Tips Pembinaan Hafalan'
-                        : 'Tips Pengelolaan Guru'
-                    }
-                    tipBody={
-                      pendingTahfidzCount > 0
-                        ? `Terdapat ${pendingTahfidzCount} setoran hafalan siswa menunggu penilaian. Beri catatan apresiasi agar semangat murajaah siswa terus terjaga.`
-                        : 'Sematkan tugas terbaik siswa sebagai Portofolio agar berkas tetap tersimpan permanen setelah pembersihan semester.'
-                    }
-                    tipActionLabel={pendingTahfidzCount > 0 ? 'Nilai Hafalan' : 'Lihat Nilai'}
-                    onTipAction={() =>
-                      handleSelectMenu(pendingTahfidzCount > 0 ? 'HAFALAN' : 'NILAI_RAPOR')
-                    }
-                  />
-                </div>
               </div>
             </div>
           )}
