@@ -30,9 +30,9 @@ export function CbtHeader({
   const isCriticalWindow = isUhExamActive && remainingSeconds > 0 && remainingSeconds <= 60;
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md">
+    <header className="border-b border-slate-200 bg-white/95 backdrop-blur-md sm:sticky sm:top-0 sm:z-30">
       <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-3.5 py-2.5 sm:px-6 sm:py-3">
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           {stage !== 'LIST' && !isUhExamActive && onExitToList && (
             <button
               type="button"
@@ -44,7 +44,7 @@ export function CbtHeader({
             </button>
           )}
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-slate-500">
+            <div className="flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11px] font-bold text-slate-500">
               <span>CBT Pendidikan Agama Islam</span>
               {mode && (
                 <>
@@ -95,7 +95,7 @@ export function CbtHeader({
           ) : stage === 'EXAM' && mode === 'LATIHAN' ? (
             <div className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-extrabold text-[#047857]">
               <Clock className="h-3.5 w-3.5" />
-              <span>Tanpa Batas Waktu</span>
+              <span className="hidden sm:inline">Tanpa Batas Waktu</span>
             </div>
           ) : null}
         </div>

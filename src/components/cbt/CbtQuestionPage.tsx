@@ -80,7 +80,7 @@ export function CbtQuestionPage({
   const isLast = currentIndex === questions.length - 1;
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4 px-3.5 py-5 pb-20 sm:px-6 sm:py-6">
+    <div id="cbt-soal-atas" className="mx-auto max-w-3xl scroll-mt-24 space-y-4 px-3.5 py-5 pb-20 sm:px-6 sm:py-6">
       {showFiveMinWarning && (
         <div
           role="alert"

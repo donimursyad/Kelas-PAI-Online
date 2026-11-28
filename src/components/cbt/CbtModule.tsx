@@ -603,6 +603,11 @@ export function CbtModule({
     (nextIdx: number) => {
       const clamped = Math.min(Math.max(0, nextIdx), Math.max(0, renderedQuestions.length - 1));
       setCurrentIndex(clamped);
+      window.setTimeout(() => {
+        document
+          .getElementById('cbt-soal-atas')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 50);
       persistCurrentDraft(answersByQId, flaggedIds, clamped, draftSeed);
     },
     [renderedQuestions.length, answersByQId, flaggedIds, draftSeed, persistCurrentDraft]
