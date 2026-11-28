@@ -906,15 +906,6 @@ export function TeacherWorkspace({
               <p className="mt-1 text-[#f4efdf]/75">
                 Tandai tugas terbaik sebagai Portofolio agar berkas tersimpan permanen.
               </p>
-              {session.role === 'OWNER' && onStartStudentPreview && (
-                <button
-                  type="button"
-                  onClick={() => setPreviewModalOpen(true)}
-                  className="mt-3 min-h-[36px] w-full rounded-xl bg-[#fffdf8] px-3 text-xs font-extrabold text-[#14274e] shadow-sm transition-transform active:scale-95"
-                >
-                  Uji Tampilan Siswa
-                </button>
-              )}
             </div>
           </div>
 
@@ -1072,21 +1063,13 @@ export function TeacherWorkspace({
           {activeMenu === 'DASBOR' && (
             <div>
               <div className="lg:hidden">
+                <p className="px-1 pb-1 text-sm font-extrabold text-[#14274e]">
+                  {`Assalamu'alaikum, ${teacherGender === 'P' ? 'Bu' : 'Pak'} ${(session.displayName || '').split(' ')[0]}`}
+                </p>
                 <PageHeader
                   kicker={`TAHUN AJARAN ${activeSemester?.academicYearLabel || '2026/2027'} • ${activeSemester?.term || 'GANJIL'}`}
                   title="Dasbor Guru PAI"
                   subtitle="Ringkasan aktivitas kelas, distribusi instrumen penilaian, dan progres ketuntasan siswa."
-                  rightAction={
-                    session.role === 'OWNER' && onStartStudentPreview ? (
-                      <button
-                        type="button"
-                        onClick={() => setPreviewModalOpen(true)}
-                        className="clay-btn-emerald min-h-[42px] rounded-2xl px-4 text-xs"
-                      >
-                        Uji Tampilan Siswa
-                      </button>
-                    ) : undefined
-                  }
                 />
               </div>
               {/* Karakter 3D Clay: di bawah ucapan (tampilan HP) */}
