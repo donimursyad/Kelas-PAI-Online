@@ -15,7 +15,13 @@ import type { Auth as AdminAuth } from 'firebase-admin/auth';
 import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import { loadLocalEnv } from './src/lib/envLoader.ts';
 loadLocalEnv();
-import { db, schema } from './src/db/index.ts';
+import {
+  db,
+  hasReachableSqlSocket,
+  isSqlConnectionUnavailableError,
+  markSqlConnectionUnavailable,
+  schema,
+} from './src/db/index.ts';
 import {
   buildNeonObjectKey,
   deleteFromNeonStorage,
@@ -39,6 +45,7 @@ import {
 } from './src/server/neonRealtime.ts';
 import {
   createSqlDataRouter,
+  ensureCbtSchemaInitialized,
   invalidateTeacherSqlCache,
   type SqlRealtimeEmitInput,
 } from './src/server/sqlDataRouter.ts';
@@ -152,7 +159,7 @@ async function syncStudentUidIntoTaskGroupsAndSubmissions(
   studentId: string,
   uid: string
 ): Promise<void> {
-  if (!studentId || !uid) return;
+  if (!studentId || !uid || !hasReachableSqlSocket()) return;
   try {
     const groups = await db
       .select()
@@ -573,6 +580,9 @@ function verifyDriveOAuthState(stateParam: string | undefined): { origin: string
 }
 
 async function persistDriveSecretsToSql(): Promise<void> {
+  if (!hasReachableSqlSocket()) {
+    return;
+  }
   try {
     const now = new Date();
     const payload = {
@@ -601,12 +611,21 @@ async function persistDriveSecretsToSql(): Promise<void> {
     lastDriveSqlSyncMs = Date.now();
     lastDriveSqlUpdatedMs = Math.max(lastDriveSqlUpdatedMs, now.getTime());
   } catch (err) {
-    console.warn('Gagal menyimpan secret Google Drive ke Cloud SQL:', err);
+    if (isSqlConnectionUnavailableError(err)) {
+      markSqlConnectionUnavailable(err);
+      return;
+    }
+    console.warn('Gagal menyimpan secret Google Drive ke SQL:', err instanceof Error ? err.message : String(err));
   }
 }
 
 async function hydrateDriveSecretsFromSql(force = false): Promise<void> {
   if (!force && driveSecretsHydrated && Date.now() - lastDriveSqlSyncMs < DRIVE_SQL_SYNC_TTL_MS) {
+    return;
+  }
+  if (!hasReachableSqlSocket()) {
+    driveSecretsHydrated = true;
+    lastDriveSqlSyncMs = Date.now();
     return;
   }
   try {
@@ -694,7 +713,12 @@ async function hydrateDriveSecretsFromSql(force = false): Promise<void> {
     }
   } catch (err) {
     driveSecretsHydrated = true;
-    console.warn('Gagal memulihkan secret Google Drive dari Cloud SQL:', err);
+    lastDriveSqlSyncMs = Date.now();
+    if (isSqlConnectionUnavailableError(err)) {
+      markSqlConnectionUnavailable(err);
+      return;
+    }
+    console.warn('Gagal memulihkan secret Google Drive dari SQL:', err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -1153,6 +1177,10 @@ export function createExpressAppSync(): express.Express {
     if (emailLower === 'donimursyad90@gmail.com') {
       return true;
     }
+    if (!hasReachableSqlSocket()) {
+      const cachedTeacher = vaultState.teacherAuthByUid?.[caller.uid];
+      return Boolean(cachedTeacher && cachedTeacher.status === 'ACTIVE' && cachedTeacher.email === emailLower);
+    }
     try {
       const [adm] = await db
         .select({ uid: schema.admins.uid })
@@ -1226,7 +1254,11 @@ export function createExpressAppSync(): express.Express {
       }
       return false;
     } catch (err) {
-      console.warn('isCallerAuthorizedTeacher SQL fallback:', err);
+      if (isSqlConnectionUnavailableError(err)) {
+        markSqlConnectionUnavailable(err);
+      } else {
+        console.warn('isCallerAuthorizedTeacher SQL fallback:', err instanceof Error ? err.message : String(err));
+      }
       const cachedTeacher = vaultState.teacherAuthByUid?.[caller.uid];
       if (cachedTeacher && cachedTeacher.status === 'ACTIVE' && cachedTeacher.email === emailLower) {
         return true;
@@ -1254,15 +1286,22 @@ export function createExpressAppSync(): express.Express {
 
     let sqlReachable = false;
     let sqlErrorCode: string | null = null;
-    try {
-      await Promise.race([
-        db.execute(sql`SELECT 1`),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('TIMEOUT')), 2500)),
-      ]);
-      sqlReachable = true;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      sqlErrorCode = msg.slice(0, 80);
+    if (!hasReachableSqlSocket()) {
+      sqlErrorCode = 'SQL_SOCKET_UNAVAILABLE';
+    } else {
+      try {
+        await Promise.race([
+          db.execute(sql`SELECT 1`),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('TIMEOUT')), 2500)),
+        ]);
+        sqlReachable = true;
+      } catch (err) {
+        if (isSqlConnectionUnavailableError(err)) {
+          markSqlConnectionUnavailable(err);
+        }
+        const msg = err instanceof Error ? err.message : String(err);
+        sqlErrorCode = msg.slice(0, 80);
+      }
     }
 
     const databaseEngine = (process.env.DATABASE_URL || '').trim()
@@ -2105,7 +2144,7 @@ export function createExpressAppSync(): express.Express {
       );
     });
 
-    if (!matched) {
+    if (!matched && hasReachableSqlSocket()) {
       try {
         const byUidRows = await db
           .select()
@@ -2629,7 +2668,8 @@ export function createExpressAppSync(): express.Express {
     }
 
     let firestoreUpdatedByServer = false;
-    try {
+    if (hasReachableSqlSocket()) {
+      try {
       await db
         .update(schema.students)
         .set({
@@ -2657,7 +2697,12 @@ export function createExpressAppSync(): express.Express {
       await syncStudentUidIntoTaskGroupsAndSubmissions(record.studentId, verified.uid);
       firestoreUpdatedByServer = true;
     } catch (err) {
-      console.warn('SQL student Google link warning:', err);
+      if (isSqlConnectionUnavailableError(err)) {
+        markSqlConnectionUnavailable(err);
+      } else {
+        console.warn('SQL student Google link warning:', err instanceof Error ? err.message : String(err));
+      }
+    }
     }
     cachedAdminUnclaimedOptions = null;
 
@@ -2748,8 +2793,9 @@ export function createExpressAppSync(): express.Express {
       return;
     }
 
-    try {
-      const [byUidRows, byEmailRows] = await Promise.all([
+    if (hasReachableSqlSocket()) {
+      try {
+        const [byUidRows, byEmailRows] = await Promise.all([
         db
           .select()
           .from(schema.students)
@@ -2775,7 +2821,12 @@ export function createExpressAppSync(): express.Express {
         return;
       }
     } catch (err) {
-      console.warn('Cek duplikat akun Google pada unclaimed-student-options warning:', err);
+      if (isSqlConnectionUnavailableError(err)) {
+        markSqlConnectionUnavailable(err);
+      } else {
+        console.warn('Cek duplikat akun Google pada unclaimed-student-options warning:', err);
+      }
+    }
     }
 
     interface SafeClassOption {
@@ -2801,7 +2852,7 @@ export function createExpressAppSync(): express.Express {
     ) {
       cachedAdminUnclaimedOptions.classes.forEach((c) => classMap.set(c.classId, { ...c }));
       studentList.push(...cachedAdminUnclaimedOptions.students.map((s) => ({ ...s })));
-    } else {
+    } else if (hasReachableSqlSocket()) {
       try {
         const [semRows, clsRows, stuRows] = await Promise.all([
           db.select().from(schema.semesters),
@@ -3003,8 +3054,9 @@ export function createExpressAppSync(): express.Express {
       return;
     }
 
-    try {
-      const [byUidRows, byEmailRows] = await Promise.all([
+    if (hasReachableSqlSocket()) {
+      try {
+        const [byUidRows, byEmailRows] = await Promise.all([
         db.select().from(schema.students).where(eq(schema.students.studentUid, verified.uid)).limit(2),
         db
           .select()
@@ -3027,7 +3079,12 @@ export function createExpressAppSync(): express.Express {
         return;
       }
     } catch (err) {
-      console.warn('Cek konflik Google di SQL saat claim-google-by-name:', err);
+      if (isSqlConnectionUnavailableError(err)) {
+        markSqlConnectionUnavailable(err);
+      } else {
+        console.warn('Cek konflik Google di SQL saat claim-google-by-name:', err);
+      }
+    }
     }
 
     let claimedData: {
@@ -3040,8 +3097,9 @@ export function createExpressAppSync(): express.Express {
     } | null = null;
     let firestoreUpdatedByServer = false;
 
-    try {
-      claimedData = await db.transaction(async (tx) => {
+    if (hasReachableSqlSocket()) {
+      try {
+        claimedData = await db.transaction(async (tx) => {
         const [d] = await tx
           .select()
           .from(schema.students)
@@ -3152,7 +3210,12 @@ export function createExpressAppSync(): express.Express {
         });
         return;
       }
-      console.warn('SQL claim-google-by-name transaction fallback:', err);
+      if (isSqlConnectionUnavailableError(err)) {
+        markSqlConnectionUnavailable(err);
+      } else {
+        console.warn('SQL claim-google-by-name transaction fallback:', err);
+      }
+    }
     }
 
     // Sinkronkan VaultState & tangani fallback bila DB tidak mengembalikan record (abaikan data seed)
@@ -3885,6 +3948,104 @@ export function createExpressAppSync(): express.Express {
     }
   }
 
+  app.post('/api/uh/check-practice-answer', async (req: Request, res: Response) => {
+    try {
+      await ensureCbtSchemaInitialized();
+      const { assessmentId, questionId, selectedOption, idToken, isSimulation = false } =
+        req.body as {
+          assessmentId?: string;
+          questionId?: string;
+          selectedOption?: string;
+          idToken?: string;
+          isSimulation?: boolean;
+        };
+
+      if (!isSimulation) {
+        let verified = await verifyBearerCaller(req);
+        if (!verified && idToken) {
+          verified = await verifyFirebaseIdToken(String(idToken));
+        }
+        if (!verified) {
+          res.status(401).json({
+            status: 'error',
+            code: 'ERR_UNAUTHORIZED',
+            message: 'Sesi login diperlukan untuk memeriksa jawaban latihan.',
+            trace_id: crypto.randomUUID(),
+          });
+          return;
+        }
+      }
+
+      const cleanAssId = String(assessmentId || '').trim();
+      const cleanQId = String(questionId || '').trim();
+      const chosen = String(selectedOption || '').trim().toUpperCase();
+      if (!cleanAssId || !cleanQId || !['A', 'B', 'C', 'D', 'E'].includes(chosen)) {
+        res.status(400).json({
+          status: 'error',
+          code: 'ERR_VALIDATION',
+          message: 'Parameter pemeriksaan jawaban latihan tidak valid.',
+          trace_id: crypto.randomUUID(),
+        });
+        return;
+      }
+
+      if (!isSimulation) {
+        const [assRow] = await db
+          .select()
+          .from(schema.assessments)
+          .where(eq(schema.assessments.assessmentId, cleanAssId))
+          .limit(1);
+        const [qRow] = await db
+          .select()
+          .from(schema.uhQuestions)
+          .where(eq(schema.uhQuestions.questionId, cleanQId))
+          .limit(1);
+        const isPracticeAllowed =
+          assRow?.uhMethod === 'NONE' || qRow?.packetType === 'LATIHAN';
+        if (!isPracticeAllowed) {
+          res.status(403).json({
+            status: 'error',
+            code: 'ERR_FORBIDDEN',
+            message: 'Pembahasan tidak ditampilkan selama Ulangan Harian berlangsung.',
+            trace_id: crypto.randomUUID(),
+          });
+          return;
+        }
+      }
+
+      await hydrateUhAnswerKeysFromSql(cleanAssId, [cleanQId], !isSimulation);
+      const key = vaultState.uhKeysByQuestionId[cleanQId];
+      if (!key) {
+        res.status(404).json({
+          status: 'error',
+          code: 'ERR_NOT_FOUND',
+          message: 'Kunci jawaban butir soal belum tersimpan di server.',
+          trace_id: crypto.randomUUID(),
+        });
+        return;
+      }
+
+      res.json({
+        status: 'ok',
+        data: {
+          questionId: cleanQId,
+          isCorrect: chosen === key.correctOption,
+          correctOption: key.correctOption,
+          explanation: key.explanation || '',
+        },
+        trace_id: crypto.randomUUID(),
+      });
+    } catch (err) {
+      console.error('POST /api/uh/check-practice-answer error:', err);
+      res.status(500).json({
+        status: 'error',
+        code: 'ERR_INTERNAL',
+        message: 'Gagal memeriksa jawaban latihan.',
+        trace_id: crypto.randomUUID(),
+      });
+    }
+  });
+
   app.post('/api/uh/submit-attempt', async (req: Request, res: Response) => {
     const {
       requestId,
@@ -4023,6 +4184,7 @@ export function createExpressAppSync(): express.Express {
     const isPastWindow = !Number.isNaN(deadlineMs) && serverNowMs > deadlineMs + 15000;
 
     let correctCount = 0;
+    let answeredCount = 0;
     const practiceFeedback: Array<{
       questionId: string;
       isCorrect: boolean;
@@ -4033,6 +4195,9 @@ export function createExpressAppSync(): express.Express {
     for (const qId of questionIds) {
       const key = vaultState.uhKeysByQuestionId[qId];
       const chosen = String(answers[qId] || '').toUpperCase();
+      if (chosen && ['A', 'B', 'C', 'D', 'E'].includes(chosen)) {
+        answeredCount += 1;
+      }
       const isCorrect = Boolean(key && chosen && chosen === key.correctOption);
       if (isCorrect) correctCount += 1;
       if (mode === 'LATIHAN' && key) {
@@ -4045,6 +4210,8 @@ export function createExpressAppSync(): express.Express {
       }
     }
 
+    const wrongCount = Math.max(0, answeredCount - correctCount);
+    const unansweredCount = Math.max(0, questionIds.length - answeredCount);
     const computedScore = Math.round((correctCount / questionIds.length) * 10000) / 100;
     const submittedAtIso = new Date(serverNowMs).toISOString();
     const finalStatus: 'TERKIRIM' | 'OTOMATIS_TERKIRIM' =
@@ -4253,6 +4420,8 @@ export function createExpressAppSync(): express.Express {
       scorePersistedToFirestore,
       attemptPersistedToFirestore,
       correctCount,
+      wrongCount,
+      unansweredCount,
       totalQuestions: questionIds.length,
       submittedAtIso,
       status: finalStatus,
@@ -5687,6 +5856,7 @@ export function createExpressAppSync(): express.Express {
       let exportData: Record<string, unknown> = snapshotPayload || {};
 
       if (Object.keys(exportData).length === 0) {
+        await ensureCbtSchemaInitialized();
         const exportTables = [
           ['academicYears', schema.academicYears],
           ['semesters', schema.semesters],
@@ -5704,6 +5874,8 @@ export function createExpressAppSync(): express.Express {
           ['files', schema.files],
           ['uhQuestions', schema.uhQuestions],
           ['uhAnswerKeys', schema.uhAnswerKeys],
+          ['questionBanks', schema.questionBanks],
+          ['questionBankItems', schema.questionBankItems],
           ['uhAttempts', schema.uhAttempts],
           ['practiceAttempts', schema.practiceAttempts],
           ['assessmentScores', schema.assessmentScores],
@@ -6027,7 +6199,7 @@ export function createExpressAppSync(): express.Express {
       return vaultState.vapidKeys;
     }
 
-    if (!vapidHydrated) {
+    if (!vapidHydrated && hasReachableSqlSocket()) {
       vapidHydrated = true;
       try {
         const [row] = await db
@@ -6043,7 +6215,11 @@ export function createExpressAppSync(): express.Express {
           return vaultState.vapidKeys;
         }
       } catch (err) {
-        console.warn('Gagal memulihkan VAPID keys dari Cloud SQL:', err);
+        if (isSqlConnectionUnavailableError(err)) {
+          markSqlConnectionUnavailable(err);
+        } else {
+          console.warn('Gagal memulihkan VAPID keys dari SQL:', err instanceof Error ? err.message : String(err));
+        }
       }
     }
 
@@ -6054,29 +6230,35 @@ export function createExpressAppSync(): express.Express {
     };
     saveVaultState(vaultState);
 
-    try {
-      await db
-        .insert(schema.systemSecrets)
-        .values({
-          secretKey: 'webPushVapid',
-          payload: {
-            publicKey: generated.publicKey,
-            privateKey: generated.privateKey,
-          },
-          updatedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: schema.systemSecrets.secretKey,
-          set: {
+    if (hasReachableSqlSocket()) {
+      try {
+        await db
+          .insert(schema.systemSecrets)
+          .values({
+            secretKey: 'webPushVapid',
             payload: {
               publicKey: generated.publicKey,
               privateKey: generated.privateKey,
             },
             updatedAt: new Date(),
-          },
-        });
-    } catch (err) {
-      console.warn('Gagal menyimpan VAPID keys ke Cloud SQL:', err);
+          })
+          .onConflictDoUpdate({
+            target: schema.systemSecrets.secretKey,
+            set: {
+              payload: {
+                publicKey: generated.publicKey,
+                privateKey: generated.privateKey,
+              },
+              updatedAt: new Date(),
+            },
+          });
+      } catch (err) {
+        if (isSqlConnectionUnavailableError(err)) {
+          markSqlConnectionUnavailable(err);
+        } else {
+          console.warn('Gagal menyimpan VAPID keys ke SQL:', err instanceof Error ? err.message : String(err));
+        }
+      }
     }
 
     webpush.setVapidDetails('mailto:donimursyad90@gmail.com', generated.publicKey, generated.privateKey);
@@ -6098,27 +6280,33 @@ export function createExpressAppSync(): express.Express {
     for (const sub of Object.values(vaultState.pushSubscriptionsById || {})) {
       map.set(sub.subId, sub);
     }
-    try {
-      const rows = await db.select().from(schema.pushSubscriptions);
-      rows.forEach((v) => {
-        if (v.subId && v.endpoint && v.p256dh && v.auth && v.uid) {
-          map.set(v.subId, {
-            subId: String(v.subId),
-            uid: String(v.uid),
-            role: (v.role as VaultPushSubscription['role']) || 'SISWA',
-            teacherUid: String(v.teacherUid || ''),
-            studentId: v.studentId ? String(v.studentId) : undefined,
-            classId: v.classId ? String(v.classId) : undefined,
-            gradeLevel: (v.gradeLevel as VaultPushSubscription['gradeLevel']) || undefined,
-            endpoint: String(v.endpoint),
-            p256dh: String(v.p256dh),
-            auth: String(v.auth),
-            updatedAtIso: String(v.updatedAtIso || new Date().toISOString()),
-          });
+    if (hasReachableSqlSocket()) {
+      try {
+        const rows = await db.select().from(schema.pushSubscriptions);
+        rows.forEach((v) => {
+          if (v.subId && v.endpoint && v.p256dh && v.auth && v.uid) {
+            map.set(v.subId, {
+              subId: String(v.subId),
+              uid: String(v.uid),
+              role: (v.role as VaultPushSubscription['role']) || 'SISWA',
+              teacherUid: String(v.teacherUid || ''),
+              studentId: v.studentId ? String(v.studentId) : undefined,
+              classId: v.classId ? String(v.classId) : undefined,
+              gradeLevel: (v.gradeLevel as VaultPushSubscription['gradeLevel']) || undefined,
+              endpoint: String(v.endpoint),
+              p256dh: String(v.p256dh),
+              auth: String(v.auth),
+              updatedAtIso: String(v.updatedAtIso || new Date().toISOString()),
+            });
+          }
+        });
+      } catch (err) {
+        if (isSqlConnectionUnavailableError(err)) {
+          markSqlConnectionUnavailable(err);
+        } else {
+          console.warn('Gagal membaca pushSubscriptions dari SQL:', err instanceof Error ? err.message : String(err));
         }
-      });
-    } catch (err) {
-      console.warn('Gagal membaca pushSubscriptions dari Cloud SQL:', err);
+      }
     }
     return Array.from(map.values());
   };
@@ -6128,6 +6316,7 @@ export function createExpressAppSync(): express.Express {
       delete vaultState.pushSubscriptionsById[subId];
       saveVaultState(vaultState);
     }
+    if (!hasReachableSqlSocket()) return;
     try {
       await db.delete(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.subId, subId));
     } catch {
@@ -6209,27 +6398,12 @@ export function createExpressAppSync(): express.Express {
     vaultState.pushSubscriptionsById[subId] = entry;
     saveVaultState(vaultState);
 
-    try {
-      await db
-        .insert(schema.pushSubscriptions)
-        .values({
-          subId: entry.subId,
-          uid: entry.uid,
-          role: entry.role,
-          teacherUid: entry.teacherUid,
-          studentId: entry.studentId || null,
-          classId: entry.classId || null,
-          gradeLevel: entry.gradeLevel || null,
-          endpoint: entry.endpoint,
-          p256dh: entry.p256dh,
-          auth: entry.auth,
-          updatedAtIso: entry.updatedAtIso,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: schema.pushSubscriptions.subId,
-          set: {
+    if (hasReachableSqlSocket()) {
+      try {
+        await db
+          .insert(schema.pushSubscriptions)
+          .values({
+            subId: entry.subId,
             uid: entry.uid,
             role: entry.role,
             teacherUid: entry.teacherUid,
@@ -6240,11 +6414,32 @@ export function createExpressAppSync(): express.Express {
             p256dh: entry.p256dh,
             auth: entry.auth,
             updatedAtIso: entry.updatedAtIso,
+            createdAt: new Date(),
             updatedAt: new Date(),
-          },
-        });
-    } catch (err) {
-      console.warn('Gagal menyimpan pushSubscription ke Cloud SQL:', err);
+          })
+          .onConflictDoUpdate({
+            target: schema.pushSubscriptions.subId,
+            set: {
+              uid: entry.uid,
+              role: entry.role,
+              teacherUid: entry.teacherUid,
+              studentId: entry.studentId || null,
+              classId: entry.classId || null,
+              gradeLevel: entry.gradeLevel || null,
+              endpoint: entry.endpoint,
+              p256dh: entry.p256dh,
+              auth: entry.auth,
+              updatedAtIso: entry.updatedAtIso,
+              updatedAt: new Date(),
+            },
+          });
+      } catch (err) {
+        if (isSqlConnectionUnavailableError(err)) {
+          markSqlConnectionUnavailable(err);
+        } else {
+          console.warn('Gagal menyimpan pushSubscription ke SQL:', err instanceof Error ? err.message : String(err));
+        }
+      }
     }
 
     res.json({

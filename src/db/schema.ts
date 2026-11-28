@@ -332,6 +332,7 @@ export const assessments = pgTable(
     autoRemedialEnabled: boolean('auto_remedial_enabled').notNull().default(false),
     remedialWindowDays: integer('remedial_window_days').notNull().default(7),
     isGroupTask: boolean('is_group_task').default(false),
+    sourceBankId: text('source_bank_id'),
     isPublished: boolean('is_published').notNull().default(false),
     deletedAtIso: text('deleted_at_iso'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -536,12 +537,57 @@ export const uhAttempts = pgTable(
     submittedAtIso: text('submitted_at_iso'),
     computedScore: doublePrecision('computed_score'),
     submitRequestId: text('submit_request_id'),
+    draftAnswers: jsonb('draft_answers').$type<Record<string, string>>(),
+    flaggedQuestionIds: jsonb('flagged_question_ids').$type<string[]>(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     index('uh_attempts_teacher_idx').on(table.teacherUid),
     index('uh_attempts_student_uid_idx').on(table.studentUid),
+  ]
+);
+
+// 23b. Reusable Question Banks (Bank Soal)
+export const questionBanks = pgTable(
+  'question_banks',
+  {
+    bankId: text('bank_id').primaryKey(),
+    teacherUid: text('teacher_uid').notNull(),
+    title: text('title').notNull(),
+    gradeLevel: text('grade_level').notNull(),
+    topic: text('topic'),
+    description: text('description'),
+    sourceType: text('source_type').notNull().default('MANUAL'),
+    questionCount: integer('question_count').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('question_banks_teacher_idx').on(table.teacherUid)]
+);
+
+// 23c. Reusable Question Bank Items (Pilihan A–E + Kunci + Pembahasan)
+export const questionBankItems = pgTable(
+  'question_bank_items',
+  {
+    itemId: text('item_id').primaryKey(),
+    bankId: text('bank_id').notNull(),
+    teacherUid: text('teacher_uid').notNull(),
+    orderIndex: integer('order_index').notNull().default(0),
+    stemText: text('stem_text').notNull(),
+    optionA: text('option_a').notNull(),
+    optionB: text('option_b').notNull(),
+    optionC: text('option_c').notNull(),
+    optionD: text('option_d').notNull(),
+    optionE: text('option_e').notNull(),
+    correctOption: text('correct_option').notNull(),
+    explanation: text('explanation'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('qbank_items_teacher_idx').on(table.teacherUid),
+    index('qbank_items_bank_idx').on(table.bankId),
   ]
 );
 

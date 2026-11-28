@@ -6,12 +6,22 @@ import { neonRealtimeClient } from './lib/neonRealtimeClient';
 import './index.css';
 
 if (import.meta.env.DEV && 'serviceWorker' in navigator) {
-  void navigator.serviceWorker.getRegistrations().then((regs) => {
+  void navigator.serviceWorker.getRegistrations().then(async (regs) => {
+    let unregistered = false;
     for (const reg of regs) {
       const scriptUrl = reg.active?.scriptURL || reg.installing?.scriptURL || reg.waiting?.scriptURL || '';
       if (!scriptUrl.endsWith('/sw-push.js')) {
-        void reg.unregister();
+        const ok = await reg.unregister().catch(() => false);
+        if (ok) unregistered = true;
       }
+    }
+    if (unregistered && 'caches' in window) {
+      const keys = await caches.keys().catch(() => [] as string[]);
+      await Promise.all(
+        keys
+          .filter((k) => k.includes('workbox') || k.includes('precache'))
+          .map((k) => caches.delete(k).catch(() => false))
+      );
     }
   });
 } else if ('serviceWorker' in navigator) {

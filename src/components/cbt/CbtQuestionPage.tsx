@@ -1,0 +1,283 @@
+import React from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Flag,
+  Loader2,
+  Send,
+  XCircle,
+} from 'lucide-react';
+import { CBT_CONFIG } from '../../config/cbtConfig';
+import type { OptionLetter } from '../../data/cbtQuestionBank';
+import { ArabicAwareText } from '../SharedUI';
+import { CbtQuestionNavPanel } from './CbtQuestionNavPanel';
+import type {
+  CbtExamMode,
+  CbtPracticeFeedbackItem,
+  CbtRenderedQuestion,
+} from './types';
+
+interface CbtQuestionPageProps {
+  mode: CbtExamMode;
+  questions: CbtRenderedQuestion[];
+  currentIndex: number;
+  answers: Record<string, OptionLetter>;
+  flaggedIds: string[];
+  remainingSeconds: number;
+  navPanelOpen: boolean;
+  checkingPracticeQId: string | null;
+  practiceFeedbackMap: Record<string, CbtPracticeFeedbackItem>;
+  submittingBusy: boolean;
+  onToggleNavPanel: () => void;
+  onJumpToIndex: (index: number) => void;
+  onSelectOption: (questionId: string, chosenDisplayLetter: OptionLetter) => void;
+  onToggleFlag: (questionId: string) => void;
+  onPrev: () => void;
+  onNext: () => void;
+  onRequestSubmit: () => void;
+}
+
+export function CbtQuestionPage({
+  mode,
+  questions,
+  currentIndex,
+  answers,
+  flaggedIds,
+  remainingSeconds,
+  navPanelOpen,
+  checkingPracticeQId,
+  practiceFeedbackMap,
+  submittingBusy,
+  onToggleNavPanel,
+  onJumpToIndex,
+  onSelectOption,
+  onToggleFlag,
+  onPrev,
+  onNext,
+  onRequestSubmit,
+}: CbtQuestionPageProps) {
+  const question = questions[currentIndex];
+  if (!question) return null;
+
+  const isUh = mode === 'UH';
+  const showFiveMinWarning =
+    isUh && remainingSeconds > 0 && remainingSeconds <= CBT_CONFIG.uhWarningThresholdSeconds;
+  const isFlagged = flaggedIds.includes(question.questionId);
+  const selectedDisplayLetter = answers[question.questionId];
+  const isCheckingPractice = checkingPracticeQId === question.questionId;
+  const feedback =
+    mode === 'LATIHAN' && CBT_CONFIG.showExplanationImmediatelyInPractice
+      ? practiceFeedbackMap[question.questionId]
+      : undefined;
+
+  const correctDisplayOption = feedback
+    ? question.options.find((o) => o.canonicalLetter === feedback.correctCanonicalLetter)
+    : undefined;
+
+  const isFirst = currentIndex === 0;
+  const isLast = currentIndex === questions.length - 1;
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-4 px-3.5 py-5 pb-20 sm:px-6 sm:py-6">
+      {showFiveMinWarning && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs font-bold text-amber-950"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+          <span>
+            Peringatan: Sisa waktu Ulangan Harian tinggal kurang dari 5 menit! Segera periksa
+            jawaban Anda sebelum sistem mengumpulkan secara otomatis.
+          </span>
+        </div>
+      )}
+
+      {/* Panel Nomor Soal diletakkan di atas kartu soal dan dapat dibuka/tutup */}
+      <CbtQuestionNavPanel
+        questions={questions}
+        currentIndex={currentIndex}
+        answers={answers}
+        flaggedIds={flaggedIds}
+        isOpen={navPanelOpen}
+        onToggleOpen={onToggleNavPanel}
+        onJumpToIndex={onJumpToIndex}
+      />
+
+      {/* Kartu 1 Soal per Layar */}
+      <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2 text-xs font-extrabold text-[#14274e] tabular-nums">
+            <span>
+              Soal {currentIndex + 1} dari {questions.length}
+            </span>
+            {isFlagged && (
+              <>
+                <span className="text-slate-300">·</span>
+                <span className="text-amber-700">Ditandai Ragu-ragu</span>
+              </>
+            )}
+          </div>
+          <span className="text-[11px] font-semibold text-slate-500">
+            Pilihan Ganda A–E · Tersimpan otomatis
+          </span>
+        </div>
+
+        <div className="mt-4 text-sm leading-relaxed font-semibold text-[#14274e] sm:text-base">
+          <ArabicAwareText text={question.stemText} />
+        </div>
+
+        <div className="mt-5 space-y-2.5">
+          {question.options.map((opt) => {
+            const isChosen = selectedDisplayLetter === opt.displayLetter;
+            const showPracticeHighlight = Boolean(feedback && isChosen);
+
+            let rowClasses =
+              'border-slate-200 bg-white text-[#14274e] hover:border-slate-300 hover:bg-slate-50';
+            let badgeClasses = 'bg-slate-100 text-[#14274e]';
+
+            if (showPracticeHighlight && feedback) {
+              if (feedback.isCorrect) {
+                rowClasses = 'border-emerald-600 bg-emerald-50 text-[#14274e]';
+                badgeClasses = 'bg-emerald-600 text-white';
+              } else {
+                rowClasses = 'border-red-500 bg-red-50 text-[#14274e]';
+                badgeClasses = 'bg-red-600 text-white';
+              }
+            } else if (isChosen) {
+              rowClasses = 'border-blue-600 bg-blue-50/80 text-[#14274e]';
+              badgeClasses = 'bg-blue-600 text-white';
+            }
+
+            return (
+              <button
+                key={opt.displayLetter}
+                type="button"
+                disabled={submittingBusy}
+                onClick={() => onSelectOption(question.questionId, opt.displayLetter)}
+                className={`flex min-h-[48px] w-full items-start gap-3 rounded-xl border-2 px-3.5 py-2.5 text-left text-xs font-semibold transition-colors active:scale-[0.995] disabled:opacity-60 sm:text-sm ${rowClasses}`}
+              >
+                <span
+                  className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-xs font-extrabold ${badgeClasses}`}
+                >
+                  {opt.displayLetter}
+                </span>
+                <span className="flex-1 pt-0.5 leading-relaxed">
+                  <ArabicAwareText text={opt.text} />
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Mode 1: Latihan Soal — Umpan balik langsung & pembahasan singkat */}
+        {mode === 'LATIHAN' && CBT_CONFIG.showExplanationImmediatelyInPractice && (
+          <div className="mt-4">
+            {isCheckingPractice ? (
+              <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-semibold text-slate-600">
+                <Loader2 className="h-4 w-4 animate-spin text-[#059669]" />
+                <span>Memeriksa jawaban &amp; memuat pembahasan...</span>
+              </div>
+            ) : feedback ? (
+              <div
+                className={`rounded-xl border p-3.5 text-xs leading-relaxed sm:p-4 ${
+                  feedback.isCorrect
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
+                    : 'border-red-300 bg-red-50 text-red-950'
+                }`}
+              >
+                <p className="flex items-center gap-1.5 font-extrabold">
+                  {feedback.isCorrect ? (
+                    <>
+                      <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+                      <span>Jawaban Benar!</span>
+                    </>
+                  ) : (
+                    <>
+                      <XCircle className="h-4 w-4 text-red-700" />
+                      <span>
+                        Jawaban Belum Tepat. Kunci Benar: Pilihan{' '}
+                        {correctDisplayOption?.displayLetter || feedback.correctCanonicalLetter}
+                      </span>
+                    </>
+                  )}
+                </p>
+                {feedback.explanation && (
+                  <p className="mt-1.5 text-slate-800">
+                    <strong>Pembahasan:</strong> <ArabicAwareText text={feedback.explanation} />
+                  </p>
+                )}
+              </div>
+            ) : null}
+          </div>
+        )}
+
+        {/* Bar Navigasi Bawah */}
+        <div className="mt-6 flex flex-col gap-2.5 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+            <button
+              type="button"
+              disabled={isFirst || submittingBusy}
+              onClick={onPrev}
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-xs font-bold text-[#14274e] transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              <span>Sebelumnya</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={submittingBusy}
+              onClick={() => onToggleFlag(question.questionId)}
+              aria-pressed={isFlagged}
+              className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border px-4 text-xs font-extrabold transition-colors ${
+                isFlagged
+                  ? 'border-amber-500 bg-amber-400 text-slate-950 hover:bg-amber-300'
+                  : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+              }`}
+            >
+              <Flag className="h-3.5 w-3.5" />
+              <span>Ragu-ragu</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:flex sm:items-center">
+            {!isLast ? (
+              <>
+                <button
+                  type="button"
+                  disabled={submittingBusy}
+                  onClick={onNext}
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-[#14274e] px-5 text-xs font-extrabold text-white transition-colors hover:bg-[#1d3668]"
+                >
+                  <span>Berikutnya</span>
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={submittingBusy}
+                  onClick={onRequestSubmit}
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-emerald-600 bg-white px-4 text-xs font-extrabold text-[#059669] transition-colors hover:bg-emerald-50"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>Kumpulkan</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={submittingBusy}
+                onClick={onRequestSubmit}
+                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-[#059669] px-6 text-xs font-extrabold text-white transition-colors hover:bg-[#047857] disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>{submittingBusy ? 'Mengumpulkan...' : 'Selesai & Kumpulkan'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </article>
+    </div>
+  );
+}

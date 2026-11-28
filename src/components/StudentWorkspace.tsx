@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { motion, MotionConfig } from 'motion/react';
 import { CheckCircle2, FileText, Image as ImageIcon, RefreshCw, UploadCloud, X } from 'lucide-react';
 import { auth } from '../lib/firebase';
 import {
@@ -78,6 +78,7 @@ import {
   ClayTasksIcon,
   WorkspaceDesktopHeader,
 } from './ClayDashboardWidgets';
+import { CbtModule } from './cbt/CbtModule';
 
 export type StudentTabId =
   | 'BERANDA'
@@ -221,31 +222,8 @@ export function StudentWorkspace({
   const [selectedTaskFile, setSelectedTaskFile] = useState<File | null>(null);
   const [submittingBusy, setSubmittingBusy] = useState(false);
 
-  // Unscored Practice Quiz Modal (BR-29)
-  const [practiceModalAss, setPracticeModalAss] = useState<AssessmentRecord | null>(null);
-  const [practiceAnswers, setPracticeAnswers] = useState<Record<string, string>>({});
-  const [practiceResult, setPracticeResult] = useState<{
-    computedScore: number;
-    feedback: Array<{
-      questionId: string;
-      isCorrect: boolean;
-      correctOption: string;
-      explanation: string;
-    }>;
-  } | null>(null);
-
-  // Live UH / Remedial Exam Runner State (BR-20..BR-26)
-  const [runningAttempt, setRunningAttempt] = useState<{
-    attempt: UhAttemptRecord;
-    assessment: AssessmentRecord;
-    questions: UhQuestionRecord[];
-  } | null>(null);
-  const [uhAnswers, setUhAnswers] = useState<Record<string, string>>({});
-  const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
-  const [uhSubmitting, setUhSubmitting] = useState(false);
-  const [practiceSubmitting, setPracticeSubmitting] = useState(false);
-  const autoSubmitTriggeredRef = useRef(false);
-  const latestFinishUhRef = useRef<(autoSubmitted?: boolean) => Promise<void>>(async () => {});
+  // CBT Focus Lock State (menutup bilah samping/navigasi saat UH Daring berlangsung)
+  const [isCbtExamLocked, setIsCbtExamLocked] = useState(false);
 
   const visibleEnrollments = useMemo(
     () => enrollments.filter((e) => e.studentId === student.studentId && e.visibilityToStudent),
@@ -333,19 +311,6 @@ export function StudentWorkspace({
           a.semesterId === selectedSemesterId &&
           a.gradeLevel === activeGradeLevel &&
           a.type === 'TUGAS' &&
-          a.isPublished &&
-          !a.deletedAtIso
-      ),
-    [assessments, selectedSemesterId, activeGradeLevel]
-  );
-
-  const gradePractices = useMemo(
-    () =>
-      assessments.filter(
-        (a) =>
-          a.semesterId === selectedSemesterId &&
-          a.gradeLevel === activeGradeLevel &&
-          isPracticeOnlyAssessment(a) &&
           a.isPublished &&
           !a.deletedAtIso
       ),
@@ -461,252 +426,6 @@ export function StudentWorkspace({
     ownUhAttempts,
     kkm,
   ]);
-
-  // Countdown & Jittered Auto-Submit for Active UH Attempt (BR-24)
-  useEffect(() => {
-    if (!runningAttempt) return;
-    const tick = () => {
-      const diffSec = Math.max(
-        0,
-        Math.floor(
-          (new Date(runningAttempt.attempt.mustSubmitByIso).getTime() - Date.now()) / 1000
-        )
-      );
-      setRemainingSeconds(diffSec);
-      if (diffSec <= 0 && !autoSubmitTriggeredRef.current) {
-        autoSubmitTriggeredRef.current = true;
-        // BR-24: Random jitter 0-5s to prevent thundering herd when 42 students finish simultaneously
-        const jitterMs = Math.floor(Math.random() * 4500);
-        setTimeout(() => {
-          void latestFinishUhRef.current(true);
-        }, jitterMs);
-      }
-    };
-    tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
-  }, [runningAttempt]);
-
-  const handleStartUhOrRemedial = async (
-    ass: AssessmentRecord,
-    kind: 'UTAMA' | 'REMEDIAL'
-  ) => {
-    const packetQs = uhQuestions.filter(
-      (q) =>
-        q.assessmentId === ass.assessmentId &&
-        (q.packetType === kind || (kind === 'REMEDIAL' && q.packetType === 'UTAMA'))
-    );
-    // Prefer REMEDIAL packet if teacher created dedicated remedial questions, else fallback cleanly
-    const dedicatedRemedial = uhQuestions.filter(
-      (q) => q.assessmentId === ass.assessmentId && q.packetType === 'REMEDIAL'
-    );
-    const chosenQs =
-      kind === 'REMEDIAL' && dedicatedRemedial.length > 0 ? dedicatedRemedial : packetQs;
-
-    if (chosenQs.length === 0) {
-      onNotify('error', 'Butir soal untuk ujian ini belum tersedia.');
-      return;
-    }
-
-    const orderedQs = ass.shuffleQuestions
-      ? [...chosenQs].sort((a, b) => a.questionId.localeCompare(b.questionId))
-      : chosenQs;
-
-    const existingRunning = ownUhAttempts.find(
-      (at) =>
-        at.assessmentId === ass.assessmentId &&
-        at.attemptKind === kind &&
-        at.status === 'BERJALAN'
-    );
-
-    const nowMs = Date.now();
-    const attempt: UhAttemptRecord =
-      existingRunning || {
-        attemptId: `att_${ass.assessmentId}_${student.studentId}_${kind}_${nowMs}`,
-        assessmentId: ass.assessmentId,
-        semesterId: selectedSemesterId,
-        classId: activeClassId,
-        studentId: student.studentId,
-        studentUid: student.studentUid || auth.currentUser?.uid || '',
-        teacherUid: session.teacherOwnerUid,
-        attemptKind: kind,
-        status: 'BERJALAN',
-        startedAtIso: new Date(nowMs).toISOString(),
-        mustSubmitByIso: new Date(
-          nowMs + (ass.durationMinutes || 30) * 60 * 1000
-        ).toISOString(),
-      };
-
-    if (!existingRunning) {
-      try {
-        await onRecordUhAttempt(attempt);
-      } catch {
-        onNotify(
-          'error',
-          'Gagal memulai sesi Ulangan Harian di server. Periksa koneksi internet Anda lalu coba lagi.'
-        );
-        return;
-      }
-    }
-
-    const savedDraft = localStorage.getItem(`pai_uh_ans_${attempt.attemptId}`);
-    if (savedDraft) {
-      try {
-        setUhAnswers(JSON.parse(savedDraft) as Record<string, string>);
-      } catch {
-        setUhAnswers({});
-      }
-    } else {
-      setUhAnswers({});
-    }
-
-    autoSubmitTriggeredRef.current = false;
-    setRunningAttempt({ attempt, assessment: ass, questions: orderedQs });
-  };
-
-  const handleSelectUhOption = (questionId: string, opt: string) => {
-    setUhAnswers((prev) => {
-      const next = { ...prev, [questionId]: opt };
-      if (runningAttempt) {
-        try {
-          localStorage.setItem(
-            `pai_uh_ans_${runningAttempt.attempt.attemptId}`,
-            JSON.stringify(next)
-          );
-        } catch {
-          // Ignore storage quota
-        }
-      }
-      return next;
-    });
-  };
-
-  const handleFinishUhAttempt = async (autoSubmitted = false) => {
-    if (!runningAttempt || uhSubmitting) return;
-    setUhSubmitting(true);
-    try {
-      const requestId = `req_uh_${runningAttempt.attempt.attemptId}`;
-      const idToken =
-        !session.isSimulation && auth.currentUser
-          ? await auth.currentUser.getIdToken()
-          : undefined;
-      const res = await fetch('/api/uh/submit-attempt', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          requestId,
-          assessmentId: runningAttempt.assessment.assessmentId,
-          questionIds: runningAttempt.questions.map((q) => q.questionId),
-          answers: uhAnswers,
-          mode: 'UH',
-          mustSubmitByIso: runningAttempt.attempt.mustSubmitByIso,
-          autoSubmitted,
-          idToken,
-          isSimulation: session.isSimulation,
-          attemptId: runningAttempt.attempt.attemptId,
-          attemptKind: runningAttempt.attempt.attemptKind,
-          studentId: student.studentId,
-          classId: activeClassId,
-          semesterId: selectedSemesterId,
-        }),
-      });
-      const body = (await res.json()) as {
-        status: string;
-        message?: string;
-        data?: {
-          computedScore: number;
-          effectiveScore?: number;
-          isPublishedToStudent?: boolean;
-          scorePersistedToFirestore?: boolean;
-          attemptPersistedToFirestore?: boolean;
-          submittedAtIso: string;
-          status: 'TERKIRIM' | 'OTOMATIS_TERKIRIM';
-        };
-      };
-
-      if (!res.ok || body.status !== 'ok' || !body.data) {
-        onNotify('error', body.message || 'Gagal mengirim jawaban ujian. Jawaban tetap aman tersimpan di perangkat.');
-        return;
-      }
-
-      const completedAttempt: UhAttemptRecord = {
-        ...runningAttempt.attempt,
-        studentUid: runningAttempt.attempt.studentUid || student.studentUid || auth.currentUser?.uid || '',
-        status: body.data.status,
-        submittedAtIso: body.data.submittedAtIso,
-        computedScore: body.data.computedScore,
-        submitRequestId: requestId,
-      };
-
-      const dl = deadlines.find(
-        (d) =>
-          d.assessmentId === runningAttempt.assessment.assessmentId &&
-          d.classId === activeClassId
-      );
-      const prevScore = ownScores.find(
-        (s) => s.assessmentId === runningAttempt.assessment.assessmentId
-      );
-      const resolvedPublished =
-        body.data.isPublishedToStudent ?? dl?.scoresPublished ?? true;
-
-      let scoreRecord: AssessmentScoreRecord;
-      if (runningAttempt.attempt.attemptKind === 'REMEDIAL' && prevScore) {
-        const eff =
-          body.data.effectiveScore ??
-          computeUhEffectiveScore(
-            prevScore.originalScore,
-            body.data.computedScore,
-            kkm
-          );
-        scoreRecord = {
-          ...prevScore,
-          remedialScore: body.data.computedScore,
-          effectiveScore: eff,
-          isPublishedToStudent: resolvedPublished,
-        };
-      } else {
-        scoreRecord = {
-          scoreId: `${runningAttempt.assessment.assessmentId}_${student.studentId}`,
-          assessmentId: runningAttempt.assessment.assessmentId,
-          assessmentType: 'UH',
-          semesterId: selectedSemesterId,
-          classId: activeClassId,
-          studentId: student.studentId,
-          studentUid: student.studentUid || auth.currentUser?.uid || '',
-          teacherUid: session.teacherOwnerUid,
-          rawScore: body.data.computedScore,
-          penaltyAppliedPercent: 0,
-          originalScore: body.data.computedScore,
-          effectiveScore: body.data.effectiveScore ?? body.data.computedScore,
-          teacherComment: 'Dinilai otomatis oleh sistem ujian daring.',
-          isPublishedToStudent: resolvedPublished,
-        };
-      }
-
-      await onRecordUhAttempt(
-        completedAttempt,
-        scoreRecord,
-        Boolean(body.data.attemptPersistedToFirestore)
-      );
-      localStorage.removeItem(`pai_uh_ans_${runningAttempt.attempt.attemptId}`);
-      setRunningAttempt(null);
-      onNotify(
-        'success',
-        autoSubmitted
-          ? 'Waktu habis — jawaban Anda telah dikirim otomatis ke server.'
-          : 'Alhamdulillah, jawaban Ulangan Harian berhasil dikirim!'
-      );
-    } catch {
-      onNotify(
-        'error',
-        'Koneksi terputus saat mengirim. Jangan tutup halaman, jawaban Anda tersimpan lokal dan siap dikirim ulang.'
-      );
-    } finally {
-      setUhSubmitting(false);
-    }
-  };
-
-  latestFinishUhRef.current = handleFinishUhAttempt;
 
   const handleTaskSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -846,73 +565,6 @@ export function StudentWorkspace({
       );
     } finally {
       setSubmittingBusy(false);
-    }
-  };
-
-  const handleSubmitPracticeQuiz = async () => {
-    if (!practiceModalAss || practiceSubmitting) return;
-    const qs = uhQuestions.filter(
-      (q) => q.assessmentId === practiceModalAss.assessmentId && q.packetType === 'LATIHAN'
-    );
-    if (qs.length === 0) return;
-
-    setPracticeSubmitting(true);
-    try {
-      const idToken =
-        !session.isSimulation && auth.currentUser
-          ? await auth.currentUser.getIdToken().catch(() => undefined)
-          : undefined;
-      const res = await fetch('/api/uh/submit-attempt', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          requestId: `req_lat_${practiceModalAss.assessmentId}_${Date.now()}`,
-          assessmentId: practiceModalAss.assessmentId,
-          questionIds: qs.map((q) => q.questionId),
-          answers: practiceAnswers,
-          mode: 'LATIHAN',
-          idToken,
-          isSimulation: session.isSimulation,
-        }),
-      });
-      const body = (await res.json().catch(() => ({}))) as {
-        status?: string;
-        message?: string;
-        data?: {
-          computedScore: number;
-          practiceFeedback?: Array<{
-            questionId: string;
-            isCorrect: boolean;
-            correctOption: string;
-            explanation: string;
-          }>;
-        };
-      };
-      if (!res.ok || body.status !== 'ok' || !body.data) {
-        onNotify('error', body.message || 'Gagal memeriksa jawaban latihan. Periksa koneksi Anda lalu coba lagi.');
-        return;
-      }
-      setPracticeResult({
-        computedScore: body.data.computedScore,
-        feedback: body.data.practiceFeedback || [],
-      });
-      const prev = ownPracticeAttempts.find(
-        (p) => p.assessmentId === practiceModalAss.assessmentId
-      );
-      await onRecordPracticeAttempt({
-        practiceId: `${practiceModalAss.assessmentId}_${student.studentId}`,
-        assessmentId: practiceModalAss.assessmentId,
-        studentId: student.studentId,
-        studentUid: student.studentUid || auth.currentUser?.uid || '',
-        teacherUid: session.teacherOwnerUid,
-        attemptCount: (prev?.attemptCount || 0) + 1,
-        lastScore: body.data.computedScore,
-        bestScore: Math.max(prev?.bestScore || 0, body.data.computedScore),
-      });
-    } catch {
-      onNotify('error', 'Koneksi terputus saat memeriksa jawaban latihan. Silakan coba lagi.');
-    } finally {
-      setPracticeSubmitting(false);
     }
   };
 
@@ -1140,19 +792,18 @@ export function StudentWorkspace({
   return (
     <MotionConfig reducedMotion="user">
     <div className="min-h-screen bg-[#f4efdf] text-[#14274e]">
-      {/* Bilah Atas Mobile / Ujian Fokus */}
+      {/* Bilah Atas Mobile (disembunyikan saat mode fokus CBT aktif agar header CBT tampil utuh) */}
       <header
         className={`sticky top-0 z-30 border-b border-[#e5decb] bg-[#fffdf8]/95 text-[#14274e] shadow-[0_6px_18px_rgba(20,39,78,0.06)] backdrop-blur-md ${
-          runningAttempt ? 'block' : 'lg:hidden'
+          isCbtExamLocked ? 'hidden' : 'lg:hidden'
         }`}
       >
         <div className="mx-auto flex h-[54px] max-w-5xl items-center justify-between gap-2 px-3.5 sm:px-6">
           <button
             type="button"
-            disabled={Boolean(runningAttempt)}
             onClick={() => handleSelectTab('BERANDA')}
             title="Kembali ke Beranda"
-            className="flex min-w-0 items-center gap-2.5 rounded-xl text-left transition-opacity hover:opacity-80 disabled:pointer-events-none"
+            className="flex min-w-0 items-center gap-2.5 rounded-xl text-left transition-opacity hover:opacity-80"
           >
             <BrandBookLogo size={32} />
             <div className="min-w-0">
@@ -1160,15 +811,13 @@ export function StudentWorkspace({
                 Kelas PAI Digital
               </p>
               <p className="mt-0.5 truncate whitespace-nowrap text-[10px] font-semibold text-[#14274e]/65">
-                {runningAttempt
-                  ? 'Mode Ujian Fokus · Pendidikan Agama Islam'
-                  : `${student.fullName.split(' ')[0]} · Kelas ${currentEnrollment?.className || student.activeClassName || '–'}`}
+                {`${student.fullName.split(' ')[0]} · Kelas ${currentEnrollment?.className || student.activeClassName || '–'}`}
               </p>
             </div>
           </button>
 
           <div className="flex shrink-0 items-center gap-2">
-            {!runningAttempt && visibleTahfidzTargets.length > 0 && (
+            {visibleTahfidzTargets.length > 0 && (
               <button
                 type="button"
                 onClick={() => handleSelectTab('HAFALAN')}
@@ -1184,7 +833,7 @@ export function StudentWorkspace({
                 <span className="hidden min-[400px]:inline">Hafalan</span>
               </button>
             )}
-            {!runningAttempt && visibleSeasonalPrograms.length > 0 && (
+            {visibleSeasonalPrograms.length > 0 && (
               <button
                 type="button"
                 onClick={() => handleSelectTab('KEGIATAN_SITUASIONAL')}
@@ -1200,7 +849,7 @@ export function StudentWorkspace({
                 <span className="hidden min-[400px]:inline">Kegiatan</span>
               </button>
             )}
-            {!runningAttempt && settings.caraPenilaianTampil && (
+            {settings.caraPenilaianTampil && (
               <button
                 type="button"
                 onClick={() => setCaraPenilaianOpen(true)}
@@ -1209,7 +858,7 @@ export function StudentWorkspace({
                 Cara Penilaian
               </button>
             )}
-            {!runningAttempt && onRefreshWorkspace && !session.isSimulation && (
+            {onRefreshWorkspace && !session.isSimulation && (
               <button
                 type="button"
                 disabled={refreshingWorkspace}
@@ -1221,152 +870,58 @@ export function StudentWorkspace({
                 <RefreshCw className={`h-4 w-4 ${refreshingWorkspace ? 'animate-spin' : ''}`} />
               </button>
             )}
-            {!runningAttempt && (
-              <NotificationBell
-                role={session.role}
-                uid={session.uid}
-                teacherUid={session.teacherOwnerUid}
-                studentId={student.studentId}
-                classId={activeClassId}
-                gradeLevel={activeGradeLevel}
-                isSimulation={session.isSimulation}
-                notifications={notifications}
-                readState={notificationReadState}
-                variant="header"
-                onOpenNotificationsModal={onRefreshNotifications}
-                onMarkAllRead={async (ids, directIds) => {
-                  await onMarkAllNotificationsRead?.(ids, directIds);
-                }}
-                onMarkSingleRead={async (n) => {
-                  await onMarkSingleNotificationRead?.(n);
-                }}
-                onSelectNotificationTarget={handleNotificationTargetNavigate}
-                onNotify={onNotify}
-              />
-            )}
-            {!runningAttempt && (
-              <HeaderAccountMenu
-                photoFileId={student.photoFileId}
-                name={student.fullName}
-                subtitle={`Kelas ${currentEnrollment?.className || student.activeClassName || '–'} · NIS ${student.nis}`}
-                onOpenProfile={() => handleSelectTab('PROFIL')}
-                onChangePassword={
-                  !(student.googleEmail || session.email)
-                    ? () => setChangePassOpen(true)
-                    : undefined
-                }
-                onLogout={() => setLogoutConfirmOpen(true)}
-              />
-            )}
+            <NotificationBell
+              role={session.role}
+              uid={session.uid}
+              teacherUid={session.teacherOwnerUid}
+              studentId={student.studentId}
+              classId={activeClassId}
+              gradeLevel={activeGradeLevel}
+              isSimulation={session.isSimulation}
+              notifications={notifications}
+              readState={notificationReadState}
+              variant="header"
+              onOpenNotificationsModal={onRefreshNotifications}
+              onMarkAllRead={async (ids, directIds) => {
+                await onMarkAllNotificationsRead?.(ids, directIds);
+              }}
+              onMarkSingleRead={async (n) => {
+                await onMarkSingleNotificationRead?.(n);
+              }}
+              onSelectNotificationTarget={handleNotificationTargetNavigate}
+              onNotify={onNotify}
+            />
+            <HeaderAccountMenu
+              photoFileId={student.photoFileId}
+              name={student.fullName}
+              subtitle={`Kelas ${currentEnrollment?.className || student.activeClassName || '–'} · NIS ${student.nis}`}
+              onOpenProfile={() => handleSelectTab('PROFIL')}
+              onChangePassword={
+                !(student.googleEmail || session.email)
+                  ? () => setChangePassOpen(true)
+                  : undefined
+              }
+              onLogout={() => setLogoutConfirmOpen(true)}
+            />
           </div>
         </div>
       </header>
 
-      {/* Layar Ujian Daring Aktif vs Ruang Belajar Utama */}
-      {runningAttempt ? (
-        <motion.main
-          key="student-exam-focus"
-          initial={{ opacity: 0, y: 5 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
-          className="mx-auto max-w-3xl px-3.5 py-5 pb-20 sm:px-6 sm:py-6 sm:pb-24"
+      <motion.div
+        key="student-main-shell"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.11, ease: 'easeOut' }}
+        className="mx-auto flex max-w-[1600px]"
+      >
+        {/* Bilah Sisi Clay Putih Mengambang Siswa (disembunyikan saat Ujian CBT Fokus aktif) */}
+        <aside
+          className={
+            isCbtExamLocked
+              ? 'hidden'
+              : 'clay-sidebar sticky top-4 m-4 mr-0 hidden h-[calc(100vh-2rem)] w-[272px] shrink-0 flex-col justify-between overflow-y-auto p-4 text-[#14274e] lg:flex'
+          }
         >
-          <div className="clay-card p-5 sm:p-6">
-            <div className="flex flex-col gap-3 border-b border-[#14274e]/10 pb-3.5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <p className="text-xs font-extrabold text-[#059669]">
-                  ULANGAN HARIAN DARING ({runningAttempt.attempt.attemptKind === 'REMEDIAL' ? 'REMEDIAL' : 'UTAMA'}) • Tersimpan Otomatis
-                </p>
-                <h1 className="text-base font-extrabold text-[#14274e] sm:text-lg">
-                  {runningAttempt.assessment.title}
-                </h1>
-              </div>
-              <div className="clay-inset flex items-center justify-between gap-3 px-3.5 py-2 tabular-nums sm:block sm:shrink-0 sm:text-right">
-                <p className="text-[11px] font-bold text-[#14274e]/75 sm:text-[10px]">Sisa Waktu Ujian</p>
-                <p className="font-mono text-base font-extrabold text-[#14274e]">
-                  {String(Math.floor(remainingSeconds / 60)).padStart(2, '0')}:
-                  {String(remainingSeconds % 60).padStart(2, '0')}
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-5 space-y-4 sm:space-y-5">
-              {runningAttempt.questions.map((q, idx) => {
-                const opts: Array<{ key: string; text?: string }> = [
-                  { key: 'A', text: q.optionA },
-                  { key: 'B', text: q.optionB },
-                  { key: 'C', text: q.optionC },
-                  { key: 'D', text: q.optionD },
-                  { key: 'E', text: q.optionE },
-                ].filter((o) => Boolean(o.text));
-
-                return (
-                  <div
-                    key={q.questionId}
-                    className="clay-inset p-3.5 sm:p-4"
-                  >
-                    <p className="text-sm font-bold leading-relaxed text-[#14274e]">
-                      <span className="mr-1.5 tabular-nums">{idx + 1}.</span>
-                      <ArabicAwareText text={q.stemText} />
-                    </p>
-                    <div className="mt-3 space-y-2">
-                      {opts.map((o) => {
-                        const chosen = uhAnswers[q.questionId] === o.key;
-                        return (
-                          <button
-                            key={o.key}
-                            type="button"
-                            onClick={() => handleSelectUhOption(q.questionId, o.key)}
-                            className={`flex min-h-[48px] w-full items-center gap-3 rounded-2xl border-2 px-3.5 py-2.5 text-left text-xs font-semibold transition-all duration-100 active:scale-[0.99] sm:text-sm ${
-                              chosen
-                                ? 'border-[#059669] bg-[#059669]/12 text-[#14274e] shadow-[0_4px_12px_rgba(5,150,105,0.12)]'
-                                : 'border-transparent bg-[#fffdf8] text-[#14274e] shadow-[0_3px_10px_rgba(20,39,78,0.06)] hover:bg-[#faf5e6]'
-                            }`}
-                          >
-                            <span
-                              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-extrabold ${
-                                chosen
-                                  ? 'bg-[#059669] text-white'
-                                  : 'bg-[#f4efdf] text-[#14274e]'
-                              }`}
-                            >
-                              {o.key}
-                            </span>
-                            <ArabicAwareText text={o.text} />
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="mt-6 flex flex-col gap-3 border-t border-[#14274e]/10 pt-4 sm:flex-row sm:items-center sm:justify-between">
-              <span className="text-xs font-semibold text-[#14274e]/75 tabular-nums">
-                Terjawab: {Object.keys(uhAnswers).length} / {runningAttempt.questions.length} soal
-              </span>
-              <button
-                type="button"
-                disabled={uhSubmitting}
-                onClick={() => void handleFinishUhAttempt(false)}
-                className="clay-btn-emerald min-h-[48px] w-full rounded-full px-6 text-sm disabled:opacity-50 sm:w-auto"
-              >
-                {uhSubmitting ? 'Mengirim Jawaban...' : 'Kumpulkan Jawaban Ujian'}
-              </button>
-            </div>
-          </div>
-        </motion.main>
-      ) : (
-        <motion.div
-          key="student-main-shell"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.11, ease: 'easeOut' }}
-          className="mx-auto flex max-w-[1600px]"
-        >
-          {/* Bilah Sisi Clay Putih Mengambang Siswa (272px, aksen Emerald & Navy PAI) */}
-          <aside className="clay-sidebar sticky top-4 m-4 mr-0 hidden h-[calc(100vh-2rem)] w-[272px] shrink-0 flex-col justify-between overflow-y-auto p-4 text-[#14274e] lg:flex">
             <div>
               <div className="flex items-center gap-3 px-1 pb-4">
                 <BrandBookLogo size={40} />
@@ -1536,8 +1091,15 @@ export function StudentWorkspace({
           </aside>
 
           {/* Konten Utama Siswa */}
-          <main className="min-w-0 flex-1 px-3.5 py-5 pb-[calc(5.75rem+env(safe-area-inset-bottom))] sm:px-7 sm:py-7 lg:px-8 lg:py-6 lg:pb-12">
+          <main
+            className={`min-w-0 flex-1 ${
+              isCbtExamLocked
+                ? 'px-3 py-3 pb-10 sm:px-6 sm:py-5'
+                : 'px-3.5 py-5 pb-[calc(5.75rem+env(safe-area-inset-bottom))] sm:px-7 sm:py-7 lg:px-8 lg:py-6 lg:pb-12'
+            }`}
+          >
             <div className="mx-auto max-w-[1200px]">
+              {!isCbtExamLocked && (
               <WorkspaceDesktopHeader
                 displayName={student.fullName}
                 subtitle={`Kelas ${currentEnrollment?.className || student.activeClassName || '–'} · NIS ${student.nis} · ${currentSemester ? `${currentSemester.academicYearLabel} ${currentSemester.term}` : 'Semester Aktif'}`}
@@ -1594,9 +1156,10 @@ export function StudentWorkspace({
                   </>
                 }
               />
+              )}
 
           {/* Pemilih Riwayat Kelas Lintas Semester (BR-17, FT-18) */}
-          {visibleEnrollments.length > 1 && (
+          {!isCbtExamLocked && visibleEnrollments.length > 1 && (
             <div className="clay-card-sm mb-5 flex flex-col gap-2 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between">
               <span className="shrink-0 font-bold text-[#14274e]">
                 Riwayat Kelas &amp; Semester Anda:
@@ -2126,299 +1689,28 @@ export function StudentWorkspace({
             </div>
           )}
 
-          {/* TAB 3: LATIHAN SOAL & ULANGAN HARIAN / REMEDIAL */}
-          {activeTab === 'UH' && (() => {
-            const legacyTaskPractices = gradeTasks.filter((t) =>
-              uhQuestions.some(
-                (q) => q.assessmentId === t.assessmentId && q.packetType === 'LATIHAN'
-              )
-            );
-            const hasAnyPractice = gradePractices.length > 0 || legacyTaskPractices.length > 0;
-            return (
-              <div>
-                <PageHeader
-                  kicker="LATIHAN & EVALUASI CAPAIAN BAB"
-                  title="Latihan & Ulangan Harian"
-                  subtitle="Bagian Latihan Soal dan Ulangan Harian dipisahkan agar Anda mudah membedakan mana latihan mandiri (tanpa nilai rapor) dan mana Ulangan Harian resmi."
-                />
-
-                {!hasAnyPractice && gradeUhs.length === 0 ? (
-                  <div className="clay-card p-8 text-center text-xs font-semibold text-[#14274e]/70">
-                    Belum ada latihan soal atau jadwal Ulangan Harian pada semester ini.
-                  </div>
-                ) : (
-                  <div className="space-y-7">
-                    {/* Bagian 1: Kartu Latihan Soal Mandiri */}
-                    {hasAnyPractice && (
-                      <section className="space-y-3">
-                        <div className="border-b border-[#059669]/20 pb-2">
-                          <h2 className="text-sm font-extrabold text-[#14274e] sm:text-base">
-                            Latihan Soal Mandiri ({gradePractices.length + legacyTaskPractices.length})
-                          </h2>
-                          <p className="text-xs text-[#14274e]/75">
-                            Dikerjakan untuk berlatih dengan pembahasan otomatis. <strong>Tidak masuk nilai rapor</strong>.
-                          </p>
-                        </div>
-                        <div className="space-y-4">
-                          {gradePractices.map((prac) => {
-                            const dl = deadlines.find(
-                              (d) => d.assessmentId === prac.assessmentId && d.classId === activeClassId
-                            );
-                            const practiceQs = uhQuestions.filter(
-                              (q) => q.assessmentId === prac.assessmentId && q.packetType === 'LATIHAN'
-                            );
-                            const pracRecord = ownPracticeAttempts.find(
-                              (p) => p.assessmentId === prac.assessmentId
-                            );
-                            const notOpenedYet =
-                              Boolean(dl?.openAtIso) &&
-                              new Date(dl!.openAtIso!).getTime() > Date.now();
-                            return (
-                              <div
-                                key={prac.assessmentId}
-                                className="clay-card p-4 sm:p-5"
-                              >
-                                <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
-                                  <div>
-                                    <p className="text-xs font-bold text-[#059669]">
-                                      Latihan Soal Mandiri • Tanpa Bobot Nilai Rapor
-                                    </p>
-                                    <h3 className="mt-0.5 text-base font-extrabold text-[#14274e]">
-                                      {prac.title}
-                                    </h3>
-                                    {prac.instructions && (
-                                      <p className="mt-1 text-xs text-[#14274e]/80">{prac.instructions}</p>
-                                    )}
-                                  </div>
-                                  {pracRecord && (
-                                    <div className="clay-inset shrink-0 px-3.5 py-2 text-right tabular-nums">
-                                      <p className="text-[10px] font-bold text-[#14274e]/70">
-                                        Skor Terbaik
-                                      </p>
-                                      <p className="text-lg font-extrabold text-[#059669]">
-                                        {pracRecord.bestScore}
-                                      </p>
-                                    </div>
-                                  )}
-                                </div>
-
-                                <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
-                                  {notOpenedYet ? (
-                                    <span className="clay-inset px-3.5 py-2 text-xs font-bold text-[#14274e] tabular-nums">
-                                      Latihan belum dibuka (Jadwal mulai: {formatWibDateTime(dl?.openAtIso)})
-                                    </span>
-                                  ) : practiceQs.length === 0 ? (
-                                    <span className="text-xs font-semibold text-[#14274e]/70">
-                                      Guru sedang menyiapkan butir soal latihan.
-                                    </span>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setPracticeModalAss(prac);
-                                        setPracticeAnswers({});
-                                        setPracticeResult(null);
-                                      }}
-                                      className="clay-btn-soft min-h-[44px] w-full rounded-2xl px-5 text-xs sm:w-auto"
-                                    >
-                                      Kerjakan Latihan Soal ({practiceQs.length} Soal)
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-
-                          {legacyTaskPractices.map((task) => {
-                            const practiceQs = uhQuestions.filter(
-                              (q) => q.assessmentId === task.assessmentId && q.packetType === 'LATIHAN'
-                            );
-                            const pracRecord = ownPracticeAttempts.find(
-                              (p) => p.assessmentId === task.assessmentId
-                            );
-                            return (
-                              <div
-                                key={`prac_${task.assessmentId}`}
-                                className="clay-card p-4 sm:p-5"
-                              >
-                                <p className="text-xs font-bold text-[#059669]">
-                                  Latihan Soal Pemahaman • Tanpa Bobot Nilai Rapor
-                                </p>
-                                <h3 className="mt-0.5 text-base font-extrabold text-[#14274e]">
-                                  {task.title}
-                                </h3>
-                                <div className="mt-3">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setPracticeModalAss(task);
-                                      setPracticeAnswers({});
-                                      setPracticeResult(null);
-                                    }}
-                                    className="clay-btn-soft min-h-[44px] w-full rounded-2xl px-5 text-xs sm:w-auto"
-                                  >
-                                    Kerjakan Latihan Soal ({practiceQs.length} Soal)
-                                    {pracRecord ? ` · Terbaik: ${pracRecord.bestScore}` : ''}
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </section>
-                    )}
-
-                    {/* Bagian 2: Kartu Ulangan Harian Resmi */}
-                    <section className="space-y-3">
-                      <div className="border-b border-[#14274e]/10 pb-2">
-                        <h2 className="text-sm font-extrabold text-[#14274e] sm:text-base">
-                          Ulangan Harian — Masuk Nilai Rapor ({gradeUhs.length})
-                        </h2>
-                        <p className="text-xs text-[#14274e]/75">
-                          Ujian resmi per bab dengan waktu pengerjaan dan perhitungan ke Buku Nilai.
-                        </p>
-                      </div>
-                      {gradeUhs.length === 0 ? (
-                        <div className="clay-card p-6 text-center text-xs font-semibold text-[#14274e]/75">
-                          Belum ada jadwal Ulangan Harian pada semester ini.
-                        </div>
-                      ) : (
-                        <div className="space-y-4">
-                          {gradeUhs.map((uh) => {
-                            const dl = deadlines.find(
-                              (d) => d.assessmentId === uh.assessmentId && d.classId === activeClassId
-                            );
-                            const sc = semesterScores.find((s) => s.assessmentId === uh.assessmentId);
-                            const mainAttempt = ownUhAttempts.find(
-                              (at) =>
-                                at.assessmentId === uh.assessmentId &&
-                                at.attemptKind === 'UTAMA' &&
-                                at.status !== 'DIBATALKAN_GURU'
-                            );
-                            const remAttempt = ownUhAttempts.find(
-                              (at) =>
-                                at.assessmentId === uh.assessmentId &&
-                                at.attemptKind === 'REMEDIAL' &&
-                                at.status !== 'DIBATALKAN_GURU'
-                            );
-                            const uhPracticeQs = uhQuestions.filter(
-                              (q) => q.assessmentId === uh.assessmentId && q.packetType === 'LATIHAN'
-                            );
-                            const uhPracRecord = ownPracticeAttempts.find(
-                              (p) => p.assessmentId === uh.assessmentId
-                            );
-
-                            const notOpenedYet =
-                              Boolean(dl?.openAtIso) &&
-                              new Date(dl!.openAtIso!).getTime() > Date.now();
-
-                            const eligibleRemedial =
-                              !isReadOnlyArchive &&
-                              !notOpenedYet &&
-                              uh.uhMethod === 'DARING' &&
-                              uh.autoRemedialEnabled &&
-                              sc &&
-                              sc.originalScore < kkm &&
-                              sc.remedialScore === undefined &&
-                              (!remAttempt || remAttempt.status === 'BERJALAN');
-
-                            return (
-                              <div
-                                key={uh.assessmentId}
-                                className="clay-card p-4 sm:p-5"
-                              >
-                                <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
-                                  <div>
-                                    <p className="text-xs font-bold text-[#059669] tabular-nums">
-                                      Ulangan Harian • Metode:{' '}
-                                      {uh.uhMethod === 'DARING'
-                                        ? `Daring • Durasi ${uh.durationMinutes} Menit`
-                                        : 'Tatap Muka di Kelas'}{' '}
-                                      • Batas: {formatWibDateTime(dl?.dueAtIso)}
-                                    </p>
-                                    <h3 className="mt-0.5 text-base font-extrabold text-[#14274e]">
-                                      {uh.title}
-                                    </h3>
-                                    {uh.instructions && (
-                                      <p className="mt-1 text-xs text-[#14274e]/80">{uh.instructions}</p>
-                                    )}
-                                  </div>
-
-                                  {sc && (
-                                    <div className="clay-inset shrink-0 px-3.5 py-2 text-right tabular-nums">
-                                      <p className="text-[10px] font-bold text-[#14274e]/70">
-                                        Nilai Akhir Ulangan
-                                      </p>
-                                      <p className="text-lg font-extrabold text-[#14274e]">
-                                        {sc.effectiveScore}
-                                      </p>
-                                    </div>
-                                  )}
-                                </div>
-
-                                <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
-                                  {uhPracticeQs.length > 0 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setPracticeModalAss(uh);
-                                        setPracticeAnswers({});
-                                        setPracticeResult(null);
-                                      }}
-                                      className="clay-btn-soft min-h-[44px] w-full rounded-2xl px-5 text-xs sm:w-auto"
-                                    >
-                                      Latihan Persiapan ({uhPracticeQs.length} Soal)
-                                      {uhPracRecord ? ` · Terbaik: ${uhPracRecord.bestScore}` : ''}
-                                    </button>
-                                  )}
-
-                                  {uh.uhMethod === 'LURING' ? (
-                                    <span className="text-xs font-semibold text-[#14274e]/75">
-                                      Dilaksanakan secara tatap muka di kelas bersama Guru PAI.
-                                    </span>
-                                  ) : notOpenedYet ? (
-                                    <span className="clay-inset px-3.5 py-2 text-xs font-bold text-[#14274e] tabular-nums">
-                                      Ujian belum dibuka (Jadwal mulai: {formatWibDateTime(dl?.openAtIso)})
-                                    </span>
-                                  ) : !isReadOnlyArchive &&
-                                    (!mainAttempt || mainAttempt.status === 'BERJALAN') &&
-                                    !sc ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleStartUhOrRemedial(uh, 'UTAMA')}
-                                      className="clay-btn-emerald min-h-[44px] w-full rounded-2xl px-5 text-xs sm:w-auto"
-                                    >
-                                      {mainAttempt?.status === 'BERJALAN'
-                                        ? 'Lanjutkan Ulangan Harian'
-                                        : 'Mulai Ulangan Harian'}
-                                    </button>
-                                  ) : (
-                                    <span className="text-xs font-semibold text-[#14274e]/75">
-                                      Ulangan Harian utama telah diselesaikan.
-                                    </span>
-                                  )}
-
-                                  {eligibleRemedial && (
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleStartUhOrRemedial(uh, 'REMEDIAL')}
-                                      className="clay-btn-navy min-h-[44px] w-full rounded-2xl px-5 text-xs sm:w-auto"
-                                    >
-                                      Kerjakan Remedial Ulangan Harian (Target Nilai Tuntas {kkm})
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </section>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
+          {/* TAB 3: MODUL CBT LATIHAN SOAL & ULANGAN HARIAN / REMEDIAL */}
+          {activeTab === 'UH' && (
+            <CbtModule
+              session={session}
+              student={student}
+              activeClassId={activeClassId}
+              activeGradeLevel={activeGradeLevel}
+              selectedSemesterId={selectedSemesterId}
+              kkm={kkm}
+              isReadOnlyArchive={isReadOnlyArchive}
+              assessments={assessments}
+              deadlines={deadlines}
+              uhQuestions={uhQuestions}
+              ownScores={semesterScores}
+              ownUhAttempts={ownUhAttempts}
+              ownPracticeAttempts={ownPracticeAttempts}
+              onRecordUhAttempt={onRecordUhAttempt}
+              onRecordPracticeAttempt={onRecordPracticeAttempt}
+              onNotify={onNotify}
+              onActiveExamLockChange={setIsCbtExamLocked}
+            />
+          )}
 
           {/* TAB 4: MATERI PEMBELAJARAN */}
           {activeTab === 'MATERI' && (
@@ -2577,10 +1869,9 @@ export function StudentWorkspace({
             </div>
           </main>
         </motion.div>
-      )}
 
       {/* Navigasi Bawah Bergaya iPhone (Floating Glass Dock + Safe-Area) */}
-      {!runningAttempt && (
+      {!isCbtExamLocked && (
         <IosMobileTabBar
           ariaLabel="Navigasi Bawah Siswa"
           layoutId="student-ios-active-pill"
@@ -2791,102 +2082,6 @@ export function StudentWorkspace({
             </button>
           </div>
         </form>
-      </ThemedModal>
-
-      {/* Modal Latihan Soal Tanpa Bobot Nilai (BR-29) */}
-      <ThemedModal
-        open={Boolean(practiceModalAss)}
-        title={`Latihan Pemahaman Mandiri — ${practiceModalAss?.title || ''}`}
-        onClose={() => setPracticeModalAss(null)}
-        maxWidthClass="max-w-2xl"
-      >
-        {practiceModalAss && (
-          <div className="space-y-4">
-            <p className="text-xs text-[#14274e]/80">
-              Latihan ini membantu menguji pemahaman Anda dan tidak memengaruhi nilai rapor.
-            </p>
-            {uhQuestions
-              .filter(
-                (q) =>
-                  q.assessmentId === practiceModalAss.assessmentId && q.packetType === 'LATIHAN'
-              )
-              .map((q, idx) => {
-                const fb = practiceResult?.feedback.find((f) => f.questionId === q.questionId);
-                return (
-                  <div
-                    key={q.questionId}
-                    className="rounded-xl border border-[#14274e]/20 bg-[#f4efdf]/40 p-3.5 text-xs sm:p-4"
-                  >
-                    <p className="font-bold leading-relaxed text-[#14274e]">
-                      {idx + 1}. <ArabicAwareText text={q.stemText} />
-                    </p>
-                    <div className="mt-2.5 space-y-2">
-                      {(
-                        [
-                          ['A', q.optionA],
-                          ['B', q.optionB],
-                          ['C', q.optionC],
-                          ['D', q.optionD],
-                          ['E', q.optionE],
-                        ] as Array<[string, string | undefined]>
-                      )
-                        .filter(([, txt]) => Boolean(txt))
-                        .map(([key, txt]) => (
-                          <button
-                            key={key}
-                            type="button"
-                            onClick={() =>
-                              setPracticeAnswers((prev) => ({ ...prev, [q.questionId]: key }))
-                            }
-                            className={`flex min-h-[44px] w-full items-center gap-2.5 rounded-xl border-2 px-3 py-2 text-left font-semibold transition-colors duration-100 active:scale-[0.99] ${
-                              practiceAnswers[q.questionId] === key
-                                ? 'border-[#059669] bg-[#059669]/15'
-                                : 'border-[#14274e]/15 bg-white hover:bg-[#f4efdf]'
-                            }`}
-                          >
-                            <span className="font-extrabold">{key}.</span>
-                            <ArabicAwareText text={txt} />
-                          </button>
-                        ))}
-                    </div>
-                    <AnimatePresence>
-                      {fb && (
-                        <motion.div
-                          initial={{ opacity: 0, y: 4 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{ duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
-                          className="mt-2.5 rounded-lg bg-white p-3 text-[#14274e]"
-                        >
-                          <p className="font-extrabold text-[#059669]">
-                            {fb.isCorrect ? 'Jawaban Tepat!' : `Jawaban Benar: Pilihan ${fb.correctOption}`}
-                          </p>
-                          {fb.explanation && <p className="mt-0.5 leading-relaxed">{fb.explanation}</p>}
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                );
-              })}
-
-            <div className="flex flex-col gap-2.5 pt-2 sm:flex-row sm:items-center sm:justify-between">
-              {practiceResult ? (
-                <span className="text-sm font-extrabold text-[#059669] tabular-nums">
-                  Skor Latihan: {practiceResult.computedScore}
-                </span>
-              ) : (
-                <span />
-              )}
-              <button
-                type="button"
-                disabled={practiceSubmitting}
-                onClick={handleSubmitPracticeQuiz}
-                className="min-h-[44px] w-full rounded-full bg-[#059669] px-5 text-xs font-extrabold text-white transition-transform duration-150 active:scale-[0.98] disabled:opacity-50 sm:w-auto"
-              >
-                {practiceSubmitting ? 'Memeriksa...' : 'Periksa Jawaban & Pembahasan'}
-              </button>
-            </div>
-          </div>
-        )}
       </ThemedModal>
 
       {/* Modal Cara Penilaian (BR-36) */}

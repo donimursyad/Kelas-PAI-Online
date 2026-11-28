@@ -1523,6 +1523,8 @@ export function buildBackupRestorePlan(
       uhAnswerKeys,
       (k) => k.questionId
     ),
+    questionBanks: currentWorkspace.questionBanks || [],
+    questionBankItems: currentWorkspace.questionBankItems || [],
     uhAttempts: mergeRecordsById(currentWorkspace.uhAttempts, uhAttempts, (a) => a.attemptId),
     practiceAttempts: mergeRecordsById(
       currentWorkspace.practiceAttempts,

@@ -31,6 +31,8 @@ import {
   type NotificationRecord,
   type PaiWorkspaceData,
   type PracticeAttemptRecord,
+  type QuestionBankItemRecord,
+  type QuestionBankRecord,
   type ReportGradeRecord,
   type ReportTeacherNoteRecord,
   type SchoolClassRecord,
@@ -111,6 +113,10 @@ export function loadWorkspaceCacheWithMeta(uid: string): {
       data: {
         ...parsed.data,
         taskGroups: Array.isArray(parsed.data.taskGroups) ? parsed.data.taskGroups : [],
+        questionBanks: Array.isArray(parsed.data.questionBanks) ? parsed.data.questionBanks : [],
+        questionBankItems: Array.isArray(parsed.data.questionBankItems)
+          ? parsed.data.questionBankItems
+          : [],
       },
     };
   } catch {
@@ -180,16 +186,58 @@ async function buildOptionalAuthHeaders(): Promise<Record<string, string>> {
   return headers;
 }
 
+export class SqlApiError extends Error {
+  status: number;
+  code: string;
+
+  constructor(message: string, status: number, code: string) {
+    super(message);
+    this.name = 'SqlApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function isPreviewHostEnv(): boolean {
+  if (import.meta.env.DEV) return true;
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname || '';
+  return (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host.endsWith('.run.app') ||
+    host.startsWith('ais-')
+  );
+}
+
+export function isSqlUnavailableError(err: unknown): boolean {
+  return (
+    err instanceof SqlApiError &&
+    (err.status === 503 ||
+      err.code === 'ERR_DB_UNAVAILABLE' ||
+      err.code === 'ERR_DB_NOT_CONFIGURED' ||
+      (err.code === 'ERR_NON_JSON_RESPONSE' && isPreviewHostEnv()))
+  );
+}
+
+export function isDbNotConfiguredError(err: unknown): boolean {
+  return (
+    err instanceof SqlApiError &&
+    (err.code === 'ERR_DB_NOT_CONFIGURED' ||
+      (err.code === 'ERR_NON_JSON_RESPONSE' && isPreviewHostEnv()))
+  );
+}
+
 async function sqlApiJson<T>(
   path: string,
   options?: {
-    method?: 'GET' | 'POST';
+    method?: 'GET' | 'POST' | 'DELETE';
     body?: unknown;
   }
 ): Promise<T> {
   const user = auth.currentUser;
   if (!user) {
-    throw new Error('Sesi autentikasi Google belum aktif.');
+    throw new SqlApiError('Sesi autentikasi Google belum aktif.', 401, 'ERR_UNAUTHORIZED');
   }
   const token = await user.getIdToken();
   const method = options?.method || 'GET';
@@ -203,13 +251,38 @@ async function sqlApiJson<T>(
       ? { body: JSON.stringify(options.body) }
       : {}),
   });
-  const json = (await res.json().catch(() => ({}))) as {
+  const rawText = await res.text().catch(() => '');
+  let json: {
     status?: string;
+    code?: string;
     message?: string;
     data?: T;
-  };
+  } = {};
+  let parsedAsJson = false;
+  if (rawText) {
+    try {
+      const parsed = JSON.parse(rawText);
+      if (parsed && typeof parsed === 'object') {
+        json = parsed as typeof json;
+        parsedAsJson = true;
+      }
+    } catch {
+      parsedAsJson = false;
+    }
+  }
+  if (!parsedAsJson) {
+    throw new SqlApiError(
+      `Respons server tidak berformat JSON (${res.status}).`,
+      res.status,
+      'ERR_NON_JSON_RESPONSE'
+    );
+  }
   if (!res.ok || json.status !== 'ok') {
-    throw new Error(json.message || `Gagal memproses permintaan (${res.status}).`);
+    throw new SqlApiError(
+      json.message || `Gagal memproses permintaan (${res.status}).`,
+      res.status,
+      json.code || 'ERR_HTTP'
+    );
   }
   return json.data as T;
 }
@@ -725,6 +798,8 @@ export async function fetchTeacherWorkspaceFromFirestore(
     scores?: AssessmentScoreRecord[];
     uhQuestions?: UhQuestionRecord[];
     uhAnswerKeys?: UhAnswerKeyRecord[];
+    questionBanks?: QuestionBankRecord[];
+    questionBankItems?: QuestionBankItemRecord[];
     uhAttempts?: UhAttemptRecord[];
     practiceAttempts?: PracticeAttemptRecord[];
     gradeSummaries?: GradeSummaryRecord[];
@@ -810,6 +885,8 @@ export async function fetchTeacherWorkspaceFromFirestore(
     scores,
     uhQuestions: (raw.uhQuestions || []).sort((a, b) => a.orderIndex - b.orderIndex),
     uhAnswerKeys: raw.uhAnswerKeys || [],
+    questionBanks: raw.questionBanks || [],
+    questionBankItems: (raw.questionBankItems || []).sort((a, b) => a.orderIndex - b.orderIndex),
     uhAttempts: raw.uhAttempts || [],
     practiceAttempts: raw.practiceAttempts || [],
     gradeSummaries,
@@ -960,6 +1037,8 @@ export async function fetchStudentWorkspaceFromFirestore(
     scores: payload.scores || [],
     uhQuestions: (payload.uhQuestions || []).sort((a, b) => a.orderIndex - b.orderIndex),
     uhAnswerKeys: [],
+    questionBanks: [],
+    questionBankItems: [],
     uhAttempts: payload.uhAttempts || [],
     practiceAttempts: payload.practiceAttempts || [],
     gradeSummaries: payload.gradeSummaries || [],
@@ -2280,4 +2359,43 @@ export async function fetchStudentSettingsAndSemestersOnce(teacherUid: string): 
     settings: data?.settings ?? null,
     semesters: sortSemestersIndonesian(data?.semesters || []),
   };
+}
+
+export async function saveQuestionBatchToSql(
+  questions: UhQuestionRecord[],
+  answerKeys: UhAnswerKeyRecord[]
+): Promise<void> {
+  await sqlApiJson('/api/db/questions/batch-upsert', {
+    method: 'POST',
+    body: { questions, answerKeys },
+  });
+  notifyTableMutationLocally('uhQuestions');
+}
+
+export async function saveQuestionBankToSql(
+  bank: QuestionBankRecord,
+  items: QuestionBankItemRecord[],
+  replaceItems = true
+): Promise<void> {
+  await sqlApiJson('/api/db/question-bank/save', {
+    method: 'POST',
+    body: { bank, items, replaceItems },
+  });
+}
+
+export async function deleteQuestionBankFromSql(bankId: string): Promise<void> {
+  await sqlApiJson(`/api/db/question-bank/${encodeURIComponent(bankId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function saveUhAttemptDraftToSql(
+  attemptId: string,
+  draftAnswers: Record<string, string>,
+  flaggedQuestionIds: string[]
+): Promise<void> {
+  await sqlApiJson('/api/db/uh/attempt-draft', {
+    method: 'POST',
+    body: { attemptId, draftAnswers, flaggedQuestionIds },
+  });
 }

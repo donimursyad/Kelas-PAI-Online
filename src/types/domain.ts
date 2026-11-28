@@ -223,6 +223,7 @@ export interface AssessmentRecord {
   autoRemedialEnabled: boolean;
   remedialWindowDays: number;
   isGroupTask?: boolean;
+  sourceBankId?: string;
   isPublished: boolean;
   deletedAtIso?: string;
 }
@@ -350,6 +351,36 @@ export interface UhAttemptRecord {
   submittedAtIso?: string;
   computedScore?: number;
   submitRequestId?: string;
+  draftAnswers?: Record<string, string>;
+  flaggedQuestionIds?: string[];
+}
+
+export interface QuestionBankRecord {
+  bankId: string;
+  teacherUid: string;
+  title: string;
+  gradeLevel: GradeLevel;
+  topic?: string;
+  description?: string;
+  sourceType: 'MANUAL' | 'TEMPLATE_IMPORT' | 'EXTERNAL_FILE';
+  questionCount: number;
+  createdAtIso?: string;
+  updatedAtIso?: string;
+}
+
+export interface QuestionBankItemRecord {
+  itemId: string;
+  bankId: string;
+  teacherUid: string;
+  orderIndex: number;
+  stemText: string;
+  optionA: string;
+  optionB: string;
+  optionC: string;
+  optionD: string;
+  optionE: string;
+  correctOption: 'A' | 'B' | 'C' | 'D' | 'E';
+  explanation?: string;
 }
 
 export interface PracticeAttemptRecord {
@@ -682,6 +713,8 @@ export interface PaiWorkspaceData {
   scores: AssessmentScoreRecord[];
   uhQuestions: UhQuestionRecord[];
   uhAnswerKeys: UhAnswerKeyRecord[];
+  questionBanks?: QuestionBankRecord[];
+  questionBankItems?: QuestionBankItemRecord[];
   uhAttempts: UhAttemptRecord[];
   practiceAttempts: PracticeAttemptRecord[];
   gradeSummaries: GradeSummaryRecord[];

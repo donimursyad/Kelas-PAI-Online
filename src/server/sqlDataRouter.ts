@@ -1,8 +1,15 @@
 import express from 'express';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import crypto from 'node:crypto';
 import { and, eq, gt, inArray, or, sql } from 'drizzle-orm';
-import { db, schema } from '../db/index.ts';
+import {
+  db,
+  hasNeonDatabaseUrl,
+  hasReachableSqlSocket,
+  isSqlConnectionUnavailableError,
+  markSqlConnectionUnavailable,
+  schema,
+} from '../db/index.ts';
 
 export interface VerifiedCaller {
   uid: string;
@@ -60,6 +67,86 @@ export function invalidateTeacherSqlCache(teacherUid?: string): void {
   } else {
     teacherSharedCache.clear();
   }
+}
+
+let cbtSchemaInitialized = false;
+let cbtSchemaFailedAtMs = 0;
+let cbtSchemaInitPromise: Promise<void> | null = null;
+const CBT_SCHEMA_RETRY_COOLDOWN_MS = 30_000;
+
+export async function ensureCbtSchemaInitialized(): Promise<void> {
+  if (cbtSchemaInitialized) return;
+  if (!hasReachableSqlSocket()) return;
+  if (cbtSchemaFailedAtMs > 0 && Date.now() - cbtSchemaFailedAtMs < CBT_SCHEMA_RETRY_COOLDOWN_MS) {
+    return;
+  }
+  if (!cbtSchemaInitPromise) {
+    cbtSchemaInitPromise = (async () => {
+      try {
+        await db.execute(sql`
+          CREATE TABLE IF NOT EXISTS question_banks (
+            bank_id text PRIMARY KEY,
+            teacher_uid text NOT NULL,
+            title text NOT NULL,
+            grade_level text NOT NULL,
+            topic text,
+            description text,
+            source_type text NOT NULL DEFAULT 'MANUAL',
+            question_count integer NOT NULL DEFAULT 0,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            updated_at timestamptz NOT NULL DEFAULT now()
+          )
+        `);
+        await db.execute(sql`
+          CREATE INDEX IF NOT EXISTS question_banks_teacher_idx ON question_banks (teacher_uid)
+        `);
+        await db.execute(sql`
+          CREATE TABLE IF NOT EXISTS question_bank_items (
+            item_id text PRIMARY KEY,
+            bank_id text NOT NULL,
+            teacher_uid text NOT NULL,
+            order_index integer NOT NULL DEFAULT 0,
+            stem_text text NOT NULL,
+            option_a text NOT NULL,
+            option_b text NOT NULL,
+            option_c text NOT NULL,
+            option_d text NOT NULL,
+            option_e text NOT NULL,
+            correct_option text NOT NULL,
+            explanation text,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            updated_at timestamptz NOT NULL DEFAULT now()
+          )
+        `);
+        await db.execute(sql`
+          CREATE INDEX IF NOT EXISTS qbank_items_teacher_idx ON question_bank_items (teacher_uid)
+        `);
+        await db.execute(sql`
+          CREATE INDEX IF NOT EXISTS qbank_items_bank_idx ON question_bank_items (bank_id)
+        `);
+        await db.execute(sql`
+          ALTER TABLE assessments ADD COLUMN IF NOT EXISTS source_bank_id text
+        `);
+        await db.execute(sql`
+          ALTER TABLE uh_attempts ADD COLUMN IF NOT EXISTS draft_answers jsonb
+        `);
+        await db.execute(sql`
+          ALTER TABLE uh_attempts ADD COLUMN IF NOT EXISTS flagged_question_ids jsonb
+        `);
+        cbtSchemaInitialized = true;
+        cbtSchemaFailedAtMs = 0;
+      } catch (err) {
+        cbtSchemaInitPromise = null;
+        cbtSchemaFailedAtMs = Date.now();
+        if (isSqlConnectionUnavailableError(err)) {
+          markSqlConnectionUnavailable(err);
+          return;
+        }
+        console.warn('ensureCbtSchemaInitialized warning:', err instanceof Error ? err.message : String(err));
+      }
+    })();
+  }
+  await cbtSchemaInitPromise;
 }
 
 function getFreshTeacherCache(teacherUid: string): TeacherSharedCache | null {
@@ -316,6 +403,18 @@ const TABLE_REGISTRY: Record<string, TableMeta> = {
     hasUpdatedAt: true,
     teacherDomain: 'uhAttempts',
   },
+  questionBanks: {
+    table: schema.questionBanks,
+    pkField: 'bankId',
+    hasCreatedAt: true,
+    hasUpdatedAt: true,
+  },
+  questionBankItems: {
+    table: schema.questionBankItems,
+    pkField: 'itemId',
+    hasCreatedAt: true,
+    hasUpdatedAt: true,
+  },
   practiceAttempts: {
     table: schema.practiceAttempts,
     pkField: 'practiceId',
@@ -543,6 +642,38 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
     });
   };
 
+  const handleRouteError = (
+    res: Response,
+    label: string,
+    err: unknown,
+    fallbackMessage: string
+  ) => {
+    if (isSqlConnectionUnavailableError(err)) {
+      markSqlConnectionUnavailable(err);
+      const hasNeon = hasNeonDatabaseUrl();
+      const code = hasNeon ? 'ERR_DB_UNAVAILABLE' : 'ERR_DB_NOT_CONFIGURED';
+      const statusCode = hasNeon ? 503 : 200;
+      console.warn(
+        `${label} dilewati (${code}): ${err instanceof Error ? err.message : String(err)}`
+      );
+      sendError(res, statusCode, code, 'Koneksi database SQL belum tersedia pada lingkungan ini.');
+      return;
+    }
+    console.error(`${label} error:`, err);
+    sendError(res, 500, 'ERR_INTERNAL', fallbackMessage);
+  };
+
+  router.use((_req: Request, res: Response, next: NextFunction) => {
+    if (!hasReachableSqlSocket()) {
+      const hasNeon = hasNeonDatabaseUrl();
+      const code = hasNeon ? 'ERR_DB_UNAVAILABLE' : 'ERR_DB_NOT_CONFIGURED';
+      const statusCode = hasNeon ? 503 : 200;
+      sendError(res, statusCode, code, 'Koneksi database SQL belum tersedia pada lingkungan ini.');
+      return;
+    }
+    next();
+  });
+
   // 1. Check active teacher status (used in AuthScreen & App)
   router.get('/check-active-teacher', async (req: Request, res: Response) => {
     try {
@@ -554,8 +685,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       const isTeacher = await deps.isAuthorizedTeacher(caller);
       res.json({ status: 'ok', data: { isActiveTeacher: isTeacher }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('GET /api/db/check-active-teacher error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memeriksa status akun guru.');
+      handleRouteError(res, 'GET /api/db/check-active-teacher', err, 'Gagal memeriksa status akun guru.');
     }
   });
 
@@ -639,8 +769,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       invalidateTeacherSqlCache(caller.uid);
       res.json({ status: 'ok', data: { bootstrapped: true }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('POST /api/db/bootstrap-owner error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal menyiapkan profil guru/pemilik.');
+      handleRouteError(res, 'POST /api/db/bootstrap-owner', err, 'Gagal menyiapkan profil guru/pemilik.');
     }
   });
 
@@ -684,8 +813,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       });
       res.json({ status: 'ok', data: { updated: true }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('POST /api/db/teacher/update-name error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memperbarui nama guru.');
+      handleRouteError(res, 'POST /api/db/teacher/update-name', err, 'Gagal memperbarui nama guru.');
     }
   });
 
@@ -748,8 +876,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       });
       res.json({ status: 'ok', data: { updated: true }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('POST /api/db/teacher/update-profile error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal menyimpan profil guru.');
+      handleRouteError(res, 'POST /api/db/teacher/update-profile', err, 'Gagal menyimpan profil guru.');
     }
   });
 
@@ -796,8 +923,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
 
       res.json({ status: 'ok', data: { updated: true }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('POST /api/db/student/update-own-profile error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memperbarui profil siswa.');
+      handleRouteError(res, 'POST /api/db/student/update-own-profile', err, 'Gagal memperbarui profil siswa.');
     }
   });
 
@@ -817,6 +943,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       }
       const includeSecondary = req.query.includeSecondary === '1' || req.query.includeSecondary === 'true';
 
+      await ensureCbtSchemaInitialized();
       const [
         settingsRows,
         academicYearsRows,
@@ -834,6 +961,8 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
         scoresRows,
         uhQuestionsRows,
         uhAnswerKeysRows,
+        questionBanksRows,
+        questionBankItemsRows,
         uhAttemptsRows,
         practiceAttemptsRows,
         gradeSummariesRows,
@@ -861,6 +990,8 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
         db.select().from(schema.assessmentScores).where(eq(schema.assessmentScores.teacherUid, teacherUid)),
         db.select().from(schema.uhQuestions).where(eq(schema.uhQuestions.teacherUid, teacherUid)),
         db.select().from(schema.uhAnswerKeys).where(eq(schema.uhAnswerKeys.teacherUid, teacherUid)),
+        db.select().from(schema.questionBanks).where(eq(schema.questionBanks.teacherUid, teacherUid)),
+        db.select().from(schema.questionBankItems).where(eq(schema.questionBankItems.teacherUid, teacherUid)),
         db.select().from(schema.uhAttempts).where(eq(schema.uhAttempts.teacherUid, teacherUid)),
         db.select().from(schema.practiceAttempts).where(eq(schema.practiceAttempts.teacherUid, teacherUid)),
         db.select().from(schema.gradeSummaries).where(eq(schema.gradeSummaries.teacherUid, teacherUid)),
@@ -990,6 +1121,8 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
           scores: scoresDomain,
           uhQuestions: rowsToDomain(uhQuestionsRows as unknown as Record<string, unknown>[]),
           uhAnswerKeys: rowsToDomain(uhAnswerKeysRows as unknown as Record<string, unknown>[]),
+          questionBanks: rowsToDomain(questionBanksRows as unknown as Record<string, unknown>[]),
+          questionBankItems: rowsToDomain(questionBankItemsRows as unknown as Record<string, unknown>[]),
           uhAttempts: rowsToDomain(uhAttemptsRows as unknown as Record<string, unknown>[]),
           practiceAttempts: rowsToDomain(practiceAttemptsRows as unknown as Record<string, unknown>[]),
           gradeSummaries: gradeSummariesDomain,
@@ -1003,14 +1136,14 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
         trace_id: crypto.randomUUID(),
       });
     } catch (err) {
-      console.error('GET /api/db/workspace/teacher error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memuat ruang kerja guru.');
+      handleRouteError(res, 'GET /api/db/workspace/teacher', err, 'Gagal memuat ruang kerja guru.');
     }
   });
 
   // 7. Student workspace loader (uses shared teacher cache + student-scoped queries; excludes answer keys & teacher notes)
   router.get('/workspace/student', async (req: Request, res: Response) => {
     try {
+      await ensureCbtSchemaInitialized();
       const caller = await deps.verifyBearerToken(req);
       if (!caller) {
         sendError(res, 401, 'ERR_UNAUTHORIZED', 'Sesi tidak valid.');
@@ -1238,8 +1371,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
         trace_id: crypto.randomUUID(),
       });
     } catch (err) {
-      console.error('GET /api/db/workspace/student error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memuat ruang kerja siswa.');
+      handleRouteError(res, 'GET /api/db/workspace/student', err, 'Gagal memuat ruang kerja siswa.');
     }
   });
 
@@ -1304,8 +1436,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       deps.invalidateUnclaimedCache();
       res.json({ status: 'ok', data: { synced: items.length }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('POST /api/db/roster/sync-activation error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal menyinkronkan daftar aktivasi siswa.');
+      handleRouteError(res, 'POST /api/db/roster/sync-activation', err, 'Gagal menyinkronkan daftar aktivasi siswa.');
     }
   });
 
@@ -1411,8 +1542,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       deps.invalidateUnclaimedCache();
       res.json({ status: 'ok', data: { seeded: true }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('POST /api/db/seed-pilot error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal mengisi data contoh awal ke Cloud SQL.');
+      handleRouteError(res, 'POST /api/db/seed-pilot', err, 'Gagal mengisi data contoh awal ke database.');
     }
   });
 
@@ -1435,8 +1565,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       const rows = await db.select().from(meta.table).where(eq(pkCol, docId)).limit(1);
       res.json({ status: 'ok', data: { exists: rows.length > 0 }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('GET /api/db/doc/exists error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memeriksa keberadaan dokumen.');
+      handleRouteError(res, 'GET /api/db/doc/exists', err, 'Gagal memeriksa keberadaan dokumen.');
     }
   });
 
@@ -1446,6 +1575,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
     mode: 'create' | 'update' | 'upsert'
   ) => {
     try {
+      await ensureCbtSchemaInitialized();
       const caller = await deps.verifyBearerToken(req);
       if (!caller) {
         sendError(res, 401, 'ERR_UNAUTHORIZED', 'Sesi tidak valid.');
@@ -1587,8 +1717,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
 
       res.json({ status: 'ok', data: { docId }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error(`POST /api/db/doc/${mode} error:`, err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal menyimpan perubahan ke Cloud SQL.');
+      handleRouteError(res, `POST /api/db/doc/${mode}`, err, 'Gagal menyimpan perubahan ke database.');
     }
   };
 
@@ -1631,8 +1760,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       }
       res.json({ status: 'ok', data: { removed: true }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('POST /api/db/doc/remove error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal menghapus dokumen.');
+      handleRouteError(res, 'POST /api/db/doc/remove', err, 'Gagal menghapus dokumen.');
     }
   });
 
@@ -1661,8 +1789,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
         .onConflictDoNothing();
       res.json({ status: 'ok', data: { logged: true }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('POST /api/db/audit-log error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal mencatat log audit.');
+      handleRouteError(res, 'POST /api/db/audit-log', err, 'Gagal mencatat log audit.');
     }
   });
 
@@ -1706,8 +1833,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
         trace_id: crypto.randomUUID(),
       });
     } catch (err) {
-      console.error('GET /api/db/chat/rooms error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memuat ruang percakapan.');
+      handleRouteError(res, 'GET /api/db/chat/rooms', err, 'Gagal memuat ruang percakapan.');
     }
   });
 
@@ -1794,8 +1920,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
         trace_id: crypto.randomUUID(),
       });
     } catch (err) {
-      console.error('GET /api/db/chat/messages error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memuat pesan percakapan.');
+      handleRouteError(res, 'GET /api/db/chat/messages', err, 'Gagal memuat pesan percakapan.');
     }
   });
 
@@ -1958,8 +2083,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
 
       res.json({ status: 'ok', data: { sent: true }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('POST /api/db/chat/send error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal mengirim pesan.');
+      handleRouteError(res, 'POST /api/db/chat/send', err, 'Gagal mengirim pesan.');
     }
   });
 
@@ -2001,8 +2125,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       }
       res.json({ status: 'ok', data: { updated: true }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('POST /api/db/chat/read error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memperbarui status baca.');
+      handleRouteError(res, 'POST /api/db/chat/read', err, 'Gagal memperbarui status baca.');
     }
   });
 
@@ -2053,8 +2176,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       }
       res.json({ status: 'ok', data: { locked: Boolean(nextLocked) }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('POST /api/db/chat/lock error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal mengubah kunci diskusi.');
+      handleRouteError(res, 'POST /api/db/chat/lock', err, 'Gagal mengubah kunci diskusi.');
     }
   });
 
@@ -2124,8 +2246,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
         .sort((a, b) => String(b.createdAtIso || '').localeCompare(String(a.createdAtIso || '')));
       res.json({ status: 'ok', data: { items }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('GET /api/db/notifications error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memuat notifikasi.');
+      handleRouteError(res, 'GET /api/db/notifications', err, 'Gagal memuat notifikasi.');
     }
   });
 
@@ -2144,8 +2265,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       const state = rows[0] ? rowToDomain(rows[0] as unknown as Record<string, unknown>) : null;
       res.json({ status: 'ok', data: { state }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('GET /api/db/notifications/read-state error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memuat status baca notifikasi.');
+      handleRouteError(res, 'GET /api/db/notifications/read-state', err, 'Gagal memuat status baca notifikasi.');
     }
   });
 
@@ -2240,8 +2360,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
 
       res.json({ status: 'ok', data: { created: true }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('POST /api/db/notifications/create error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal membuat notifikasi.');
+      handleRouteError(res, 'POST /api/db/notifications/create', err, 'Gagal membuat notifikasi.');
     }
   });
 
@@ -2286,8 +2405,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
 
       res.json({ status: 'ok', data: { updated: true }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('POST /api/db/notifications/read-state error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal menyimpan status baca notifikasi.');
+      handleRouteError(res, 'POST /api/db/notifications/read-state', err, 'Gagal menyimpan status baca notifikasi.');
     }
   });
 
@@ -2367,8 +2485,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
         trace_id: crypto.randomUUID(),
       });
     } catch (err) {
-      console.error('GET /api/db/seasonal/data error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memuat data kegiatan situasional.');
+      handleRouteError(res, 'GET /api/db/seasonal/data', err, 'Gagal memuat data kegiatan situasional.');
     }
   });
 
@@ -2425,8 +2542,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
         trace_id: crypto.randomUUID(),
       });
     } catch (err) {
-      console.error('GET /api/db/attendance/data error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memuat data presensi.');
+      handleRouteError(res, 'GET /api/db/attendance/data', err, 'Gagal memuat data presensi.');
     }
   });
 
@@ -2499,8 +2615,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
 
       res.json({ status: 'ok', data: { saved: true }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('POST /api/db/attendance/batch error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal menyimpan absensi pertemuan.');
+      handleRouteError(res, 'POST /api/db/attendance/batch', err, 'Gagal menyimpan absensi pertemuan.');
     }
   });
 
@@ -2526,8 +2641,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       });
       res.json({ status: 'ok', data: { deleted: true }, trace_id: crypto.randomUUID() });
     } catch (err) {
-      console.error('POST /api/db/attendance/delete error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal menghapus sesi absensi.');
+      handleRouteError(res, 'POST /api/db/attendance/delete', err, 'Gagal menghapus sesi absensi.');
     }
   });
 
@@ -2624,8 +2738,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
         trace_id: crypto.randomUUID(),
       });
     } catch (err) {
-      console.error('GET /api/db/tahfidz/data error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memuat data hafalan.');
+      handleRouteError(res, 'GET /api/db/tahfidz/data', err, 'Gagal memuat data hafalan.');
     }
   });
 
@@ -2703,8 +2816,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
         trace_id: crypto.randomUUID(),
       });
     } catch (err) {
-      console.error('GET /api/db/student/boot-extra error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memuat modul tambahan siswa.');
+      handleRouteError(res, 'GET /api/db/student/boot-extra', err, 'Gagal memuat modul tambahan siswa.');
     }
   });
 
@@ -2756,8 +2868,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       }
       sendError(res, 400, 'ERR_VALIDATION', 'Parameter kind tidak valid.');
     } catch (err) {
-      console.error('GET /api/db/teacher/maintenance error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memuat data pemeliharaan.');
+      handleRouteError(res, 'GET /api/db/teacher/maintenance', err, 'Gagal memuat data pemeliharaan.');
     }
   });
 
@@ -2806,8 +2917,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
         trace_id: crypto.randomUUID(),
       });
     } catch (err) {
-      console.error('GET /api/db/delta/:colName error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memuat perubahan terbaru.');
+      handleRouteError(res, 'GET /api/db/delta/:colName', err, 'Gagal memuat perubahan terbaru.');
     }
   });
 
@@ -3004,8 +3114,227 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
 
       sendError(res, 400, 'ERR_VALIDATION', `Domain tidak dikenal: ${domain}`);
     } catch (err) {
-      console.error('GET /api/db/domain/:domain error:', err);
-      sendError(res, 500, 'ERR_INTERNAL', 'Gagal memuat domain.');
+      handleRouteError(res, 'GET /api/db/domain/:domain', err, 'Gagal memuat domain.');
+    }
+  });
+
+  // 21. Batch upsert UH Questions + Answer Keys (for Bank Soal & Excel/JSON import)
+  router.post('/questions/batch-upsert', async (req: Request, res: Response) => {
+    try {
+      await ensureCbtSchemaInitialized();
+      const caller = await deps.verifyBearerToken(req);
+      if (!caller || !(await deps.isAuthorizedTeacher(caller))) {
+        sendError(res, 403, 'ERR_FORBIDDEN', 'Hanya Guru/Pemilik yang dapat menyimpan batch soal.');
+        return;
+      }
+      const { questions = [], answerKeys = [] } = req.body as {
+        questions?: Array<Record<string, unknown>>;
+        answerKeys?: Array<Record<string, unknown>>;
+      };
+      if (!Array.isArray(questions) || !Array.isArray(answerKeys)) {
+        sendError(res, 400, 'ERR_VALIDATION', 'Format daftar soal/kunci jawaban tidak valid.');
+        return;
+      }
+
+      const resolvedTeacherUid =
+        typeof questions[0]?.teacherUid === 'string' && questions[0].teacherUid
+          ? String(questions[0].teacherUid)
+          : caller.uid;
+
+      for (const q of questions) {
+        const cleanQ = pickTableValues(schema.uhQuestions, {
+          ...q,
+          teacherUid: typeof q.teacherUid === 'string' && q.teacherUid ? q.teacherUid : resolvedTeacherUid,
+        });
+        if (!cleanQ.questionId || !cleanQ.assessmentId) continue;
+        await db
+          .insert(schema.uhQuestions)
+          .values(cleanQ as typeof schema.uhQuestions.$inferInsert)
+          .onConflictDoUpdate({
+            target: schema.uhQuestions.questionId,
+            set: {
+              ...cleanQ,
+              updatedAt: new Date(),
+            },
+          });
+      }
+
+      for (const k of answerKeys) {
+        const keyPayload = {
+          ...k,
+          teacherUid: typeof k.teacherUid === 'string' && k.teacherUid ? k.teacherUid : resolvedTeacherUid,
+        };
+        const cleanK = pickTableValues(schema.uhAnswerKeys, keyPayload);
+        if (!cleanK.questionId || !cleanK.assessmentId) continue;
+        await db
+          .insert(schema.uhAnswerKeys)
+          .values(cleanK as typeof schema.uhAnswerKeys.$inferInsert)
+          .onConflictDoUpdate({
+            target: schema.uhAnswerKeys.questionId,
+            set: {
+              ...cleanK,
+              updatedAt: new Date(),
+            },
+          });
+        deps.onMutateAnswerKeys?.(String(cleanK.questionId), keyPayload, false);
+      }
+
+      invalidateTeacherSqlCache(resolvedTeacherUid);
+      deps.emitRealtime({
+        teacherUid: resolvedTeacherUid,
+        scope: 'ALL_STUDENTS',
+        domains: ['uhQuestions'],
+        excludeUid: caller.uid,
+      });
+
+      res.json({
+        status: 'ok',
+        data: { savedQuestions: questions.length, savedKeys: answerKeys.length },
+        trace_id: crypto.randomUUID(),
+      });
+    } catch (err) {
+      handleRouteError(res, 'POST /api/db/questions/batch-upsert', err, 'Gagal menyimpan batch butir soal.');
+    }
+  });
+
+  // 22. Save Question Bank + Items
+  router.post('/question-bank/save', async (req: Request, res: Response) => {
+    try {
+      await ensureCbtSchemaInitialized();
+      const caller = await deps.verifyBearerToken(req);
+      if (!caller || !(await deps.isAuthorizedTeacher(caller))) {
+        sendError(res, 403, 'ERR_FORBIDDEN', 'Hanya Guru/Pemilik yang dapat menyimpan Bank Soal.');
+        return;
+      }
+      const { bank, items = [], replaceItems = true } = req.body as {
+        bank?: Record<string, unknown>;
+        items?: Array<Record<string, unknown>>;
+        replaceItems?: boolean;
+      };
+      if (!bank || !bank.bankId || !bank.title) {
+        sendError(res, 400, 'ERR_VALIDATION', 'Data Bank Soal tidak lengkap.');
+        return;
+      }
+      const teacherUid =
+        typeof bank.teacherUid === 'string' && bank.teacherUid ? String(bank.teacherUid) : caller.uid;
+      const bankValues = pickTableValues(schema.questionBanks, {
+        ...bank,
+        teacherUid,
+        questionCount: Array.isArray(items) ? items.length : Number(bank.questionCount || 0),
+      });
+      await db
+        .insert(schema.questionBanks)
+        .values(bankValues as typeof schema.questionBanks.$inferInsert)
+        .onConflictDoUpdate({
+          target: schema.questionBanks.bankId,
+          set: {
+            ...bankValues,
+            updatedAt: new Date(),
+          },
+        });
+
+      if (replaceItems) {
+        await db
+          .delete(schema.questionBankItems)
+          .where(eq(schema.questionBankItems.bankId, String(bank.bankId)));
+      }
+      for (const item of items) {
+        const cleanItem = pickTableValues(schema.questionBankItems, {
+          ...item,
+          bankId: String(bank.bankId),
+          teacherUid,
+        });
+        if (!cleanItem.itemId) continue;
+        await db
+          .insert(schema.questionBankItems)
+          .values(cleanItem as typeof schema.questionBankItems.$inferInsert)
+          .onConflictDoUpdate({
+            target: schema.questionBankItems.itemId,
+            set: {
+              ...cleanItem,
+              updatedAt: new Date(),
+            },
+          });
+      }
+
+      res.json({
+        status: 'ok',
+        data: { bankId: String(bank.bankId), itemCount: items.length },
+        trace_id: crypto.randomUUID(),
+      });
+    } catch (err) {
+      handleRouteError(res, 'POST /api/db/question-bank/save', err, 'Gagal menyimpan Bank Soal ke database.');
+    }
+  });
+
+  // 23. Delete Question Bank + its Items
+  router.delete('/question-bank/:bankId', async (req: Request, res: Response) => {
+    try {
+      await ensureCbtSchemaInitialized();
+      const caller = await deps.verifyBearerToken(req);
+      if (!caller || !(await deps.isAuthorizedTeacher(caller))) {
+        sendError(res, 403, 'ERR_FORBIDDEN', 'Hanya Guru/Pemilik yang dapat menghapus Bank Soal.');
+        return;
+      }
+      const bankId = String(req.params.bankId || '').trim();
+      if (!bankId) {
+        sendError(res, 400, 'ERR_VALIDATION', 'ID Bank Soal tidak valid.');
+        return;
+      }
+      await db.delete(schema.questionBankItems).where(eq(schema.questionBankItems.bankId, bankId));
+      await db.delete(schema.questionBanks).where(eq(schema.questionBanks.bankId, bankId));
+      res.json({ status: 'ok', data: { removed: true }, trace_id: crypto.randomUUID() });
+    } catch (err) {
+      handleRouteError(res, 'DELETE /api/db/question-bank/:bankId', err, 'Gagal menghapus Bank Soal.');
+    }
+  });
+
+  // 24. Student sparse UH draft & flag autosave (keeps attempt state recoverable across devices)
+  router.post('/uh/attempt-draft', async (req: Request, res: Response) => {
+    try {
+      await ensureCbtSchemaInitialized();
+      const caller = await deps.verifyBearerToken(req);
+      if (!caller) {
+        sendError(res, 401, 'ERR_UNAUTHORIZED', 'Sesi tidak valid.');
+        return;
+      }
+      const { attemptId, draftAnswers, flaggedQuestionIds } = req.body as {
+        attemptId?: string;
+        draftAnswers?: Record<string, string>;
+        flaggedQuestionIds?: string[];
+      };
+      if (!attemptId) {
+        sendError(res, 400, 'ERR_VALIDATION', 'attemptId diperlukan.');
+        return;
+      }
+      const [att] = await db
+        .select()
+        .from(schema.uhAttempts)
+        .where(eq(schema.uhAttempts.attemptId, attemptId))
+        .limit(1);
+      if (!att) {
+        sendError(res, 404, 'ERR_NOT_FOUND', 'Sesi ujian tidak ditemukan.');
+        return;
+      }
+      if (att.studentUid !== caller.uid) {
+        sendError(res, 403, 'ERR_FORBIDDEN', 'Tidak diizinkan memperbarui sesi siswa lain.');
+        return;
+      }
+      if (att.status !== 'BERJALAN') {
+        res.json({ status: 'ok', data: { skipped: true }, trace_id: crypto.randomUUID() });
+        return;
+      }
+      await db
+        .update(schema.uhAttempts)
+        .set({
+          ...(draftAnswers && typeof draftAnswers === 'object' ? { draftAnswers } : {}),
+          ...(Array.isArray(flaggedQuestionIds) ? { flaggedQuestionIds } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.uhAttempts.attemptId, attemptId));
+      res.json({ status: 'ok', data: { saved: true }, trace_id: crypto.randomUUID() });
+    } catch (err) {
+      handleRouteError(res, 'POST /api/db/uh/attempt-draft', err, 'Gagal menyimpan draf jawaban.');
     }
   });
 

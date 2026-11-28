@@ -39,6 +39,8 @@ import type {
   MaterialRecord,
   MediaType,
   PaiWorkspaceData,
+  QuestionBankItemRecord,
+  QuestionBankRecord,
   QuestionPacketType,
   ReportGradeRecord,
   ReportTeacherNoteRecord,
@@ -53,6 +55,14 @@ import type {
   UhAnswerKeyRecord,
   UhQuestionRecord,
 } from '../types/domain';
+import { CBT_CONFIG } from '../config/cbtConfig';
+import { EXTERNAL_PAI_QUESTION_BANKS } from '../data/cbtQuestionBank';
+import {
+  downloadCbtQuestionTemplateJson,
+  downloadCbtQuestionTemplateXlsx,
+  exportQuestionBankToXlsx,
+  parseImportedCbtQuestions,
+} from '../lib/cbtTemplateUtils';
 import {
   auth,
   connectAnyGoogleDriveAccount,
@@ -116,6 +126,15 @@ export interface WorkspaceHandlers {
     question: UhQuestionRecord,
     answerKey: UhAnswerKeyRecord
   ) => Promise<void>;
+  onSaveQuestionsBatch?: (
+    questions: UhQuestionRecord[],
+    answerKeys: UhAnswerKeyRecord[]
+  ) => Promise<void>;
+  onSaveQuestionBank?: (
+    bank: QuestionBankRecord,
+    items: QuestionBankItemRecord[]
+  ) => Promise<void>;
+  onDeleteQuestionBank?: (bankId: string) => Promise<void>;
   onDeleteQuestion: (questionId: string) => Promise<void>;
   onUpdateSubmission: (submission: SubmissionRecord, updatedScore?: AssessmentScoreRecord) => Promise<void>;
   onReopenUhAttempt: (attemptId: string) => Promise<void>;
@@ -1243,6 +1262,7 @@ export function AssessmentsModule({
   // Question Builder Modal
   const [questionModalAss, setQuestionModalAss] = useState<AssessmentRecord | null>(null);
   const [qPacket, setQPacket] = useState<QuestionPacketType>('UTAMA');
+  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
   const [qStem, setQStem] = useState('');
   const [optA, setOptA] = useState('');
   const [optB, setOptB] = useState('');
@@ -1251,6 +1271,19 @@ export function AssessmentsModule({
   const [optE, setOptE] = useState('');
   const [correctOpt, setCorrectOpt] = useState<'A' | 'B' | 'C' | 'D' | 'E'>('A');
   const [explanation, setExplanation] = useState('');
+  const [savingQuestionBusy, setSavingQuestionBusy] = useState(false);
+  const [quickBankPickId, setQuickBankPickId] = useState('');
+  const [quickImportBusy, setQuickImportBusy] = useState(false);
+
+  // Reusable Bank Soal & Template CBT Modal
+  const [bankModalOpen, setBankModalOpen] = useState(false);
+  const [selectedBankId, setSelectedBankId] = useState('');
+  const [bankImportingBusy, setBankImportingBusy] = useState(false);
+  const [bankImportTitle, setBankImportTitle] = useState('');
+  const [bankImportTopic, setBankImportTopic] = useState('');
+  const [assignTargetAssId, setAssignTargetAssId] = useState('');
+  const [assignTargetPacket, setAssignTargetPacket] = useState<QuestionPacketType>('LATIHAN');
+  const [assigningBankBusy, setAssigningBankBusy] = useState(false);
 
   // Submissions & Attempts Inspector
   const [inspectAss, setInspectAss] = useState<AssessmentRecord | null>(null);
@@ -1304,6 +1337,38 @@ export function AssessmentsModule({
     [data.assessments, data.activeSemesterId, gradeFilter]
   );
 
+  const savedBanks = useMemo(
+    () => data.questionBanks || [],
+    [data.questionBanks]
+  );
+
+  const savedBankItems = data.questionBankItems || [];
+
+  const allCbtTargetAssessments = useMemo(
+    () =>
+      data.assessments.filter(
+        (a) =>
+          a.semesterId === data.activeSemesterId &&
+          !a.deletedAtIso &&
+          (a.type === 'UH' || isPracticeOnlyAssessment(a))
+      ),
+    [data.assessments, data.activeSemesterId]
+  );
+
+  useEffect(() => {
+    if (!selectedBankId && savedBanks.length > 0) {
+      setSelectedBankId(savedBanks[0].bankId);
+    }
+  }, [savedBanks, selectedBankId]);
+
+  useEffect(() => {
+    if (!assignTargetAssId && allCbtTargetAssessments.length > 0) {
+      const firstAss = allCbtTargetAssessments[0];
+      setAssignTargetAssId(firstAss.assessmentId);
+      setAssignTargetPacket(isPracticeOnlyAssessment(firstAss) ? 'LATIHAN' : 'UTAMA');
+    }
+  }, [allCbtTargetAssessments, assignTargetAssId]);
+
   const openCreateAssessment = (kind: 'TUGAS' | 'LATIHAN' | 'UH') => {
     setEditingAss(null);
     setAssKind(kind);
@@ -1312,7 +1377,7 @@ export function AssessmentsModule({
     setAssInstructions('');
     setIsGroupTask(false);
     setUhMethod('DARING');
-    setDurationMinutes(30);
+    setDurationMinutes(CBT_CONFIG.defaultUhDurationMinutes);
     setLatePerDay(data.settings.latePenaltyPerDay);
     setMaxLate(data.settings.maxLatePenalty);
 
@@ -1342,7 +1407,7 @@ export function AssessmentsModule({
     setAssInstructions(ass.instructions || '');
     setIsGroupTask(Boolean(ass.isGroupTask));
     setUhMethod(ass.uhMethod === 'LURING' ? 'LURING' : 'DARING');
-    setDurationMinutes(ass.durationMinutes || 30);
+    setDurationMinutes(ass.durationMinutes || CBT_CONFIG.defaultUhDurationMinutes);
     setLatePerDay(ass.latePenaltyPerDay);
     setMaxLate(ass.maxLatePenalty);
 
@@ -1387,7 +1452,9 @@ export function AssessmentsModule({
   const handleSaveAssessmentForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!assTitle.trim()) return;
-    const assessmentId = editingAss?.assessmentId || `ass_${Date.now()}`;
+    const assessmentId =
+      editingAss?.assessmentId ||
+      `ass_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const dbType = assKind === 'TUGAS' ? 'TUGAS' : 'UH';
     const record: AssessmentRecord = {
       assessmentId,
@@ -1404,11 +1471,12 @@ export function AssessmentsModule({
       maxLatePenalty: assKind === 'TUGAS' ? maxLate : 0,
       uhMethod: assKind === 'UH' ? uhMethod : 'NONE',
       durationMinutes: assKind === 'UH' && uhMethod === 'DARING' ? durationMinutes : 0,
-      shuffleQuestions: assKind !== 'TUGAS',
+      shuffleQuestions: assKind !== 'TUGAS' ? CBT_CONFIG.shuffleQuestions : false,
       autoRemedialEnabled: assKind === 'UH',
       remedialWindowDays: data.settings.remedialDays,
       isGroupTask: assKind === 'TUGAS' ? isGroupTask : false,
       isPublished: true,
+      sourceBankId: editingAss?.sourceBankId || '',
     };
 
     const nextDeadlines: ClassDeadlineRecord[] = gradeClasses.map((cls) => {
@@ -1429,23 +1497,63 @@ export function AssessmentsModule({
       };
     });
 
-    await handlers.onSaveAssessment(record, nextDeadlines);
-    setModalOpen(false);
+    try {
+      await handlers.onSaveAssessment(record, nextDeadlines);
+      setModalOpen(false);
+    } catch (err) {
+      handlers.onNotify(
+        'error',
+        err instanceof Error
+          ? err.message
+          : 'Gagal menyimpan kartu penilaian ke server. Periksa koneksi Anda.'
+      );
+    }
+  };
+
+  const resetQuestionEditorForm = () => {
+    setEditingQuestionId(null);
+    setQStem('');
+    setOptA('');
+    setOptB('');
+    setOptC('');
+    setOptD('');
+    setOptE('');
+    setCorrectOpt('A');
+    setExplanation('');
   };
 
   const handleAddQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!questionModalAss || !qStem.trim() || !optA.trim() || !optB.trim()) return;
+    if (!questionModalAss || savingQuestionBusy) return;
+    if (
+      !qStem.trim() ||
+      !optA.trim() ||
+      !optB.trim() ||
+      !optC.trim() ||
+      !optD.trim() ||
+      !optE.trim()
+    ) {
+      handlers.onNotify(
+        'error',
+        'Pertanyaan dan seluruh pilihan jawaban A sampai E wajib diisi lengkap.'
+      );
+      return;
+    }
+
     const existingQs = data.uhQuestions.filter(
       (q) => q.assessmentId === questionModalAss.assessmentId && q.packetType === qPacket
     );
-    const questionId = `q_${Date.now()}`;
+    const existingTarget = editingQuestionId
+      ? existingQs.find((q) => q.questionId === editingQuestionId)
+      : undefined;
+    const questionId =
+      editingQuestionId || `q_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const question: UhQuestionRecord = {
       questionId,
       assessmentId: questionModalAss.assessmentId,
       teacherUid: handlers.teacherUid,
       packetType: qPacket,
-      orderIndex: existingQs.length + 1,
+      orderIndex: existingTarget?.orderIndex ?? existingQs.length + 1,
       stemText: qStem.trim(),
       optionA: optA.trim(),
       optionB: optB.trim(),
@@ -1460,14 +1568,273 @@ export function AssessmentsModule({
       correctOption: correctOpt,
       explanation: explanation.trim(),
     };
-    await handlers.onSaveQuestionWithKey(question, key);
-    setQStem('');
-    setOptA('');
-    setOptB('');
-    setOptC('');
-    setOptD('');
-    setOptE('');
-    setExplanation('');
+
+    setSavingQuestionBusy(true);
+    try {
+      await handlers.onSaveQuestionWithKey(question, key);
+      resetQuestionEditorForm();
+    } catch (err) {
+      handlers.onNotify(
+        'error',
+        err instanceof Error
+          ? err.message
+          : 'Gagal menyimpan butir soal ke server. Isian form Anda tetap aman dan dapat disimpan ulang.'
+      );
+    } finally {
+      setSavingQuestionBusy(false);
+    }
+  };
+
+  const handleImportFileToBank = async (file: File) => {
+    if (!handlers.onSaveQuestionBank) return;
+    setBankImportingBusy(true);
+    try {
+      const parsed = await parseImportedCbtQuestions(file, gradeFilter);
+      if (parsed.items.length === 0) {
+        handlers.onNotify(
+          'error',
+          parsed.errors[0] || 'Tidak ada butir soal A–E yang valid pada file tersebut.'
+        );
+        return;
+      }
+      const bankId = `bank_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const nowIso = new Date().toISOString();
+      const bank: QuestionBankRecord = {
+        bankId,
+        teacherUid: handlers.teacherUid,
+        title: bankImportTitle.trim() || parsed.bankTitle,
+        gradeLevel: parsed.gradeLevel,
+        topic: bankImportTopic.trim() || parsed.topic || 'Pendidikan Agama Islam',
+        sourceType: 'TEMPLATE_IMPORT',
+        questionCount: parsed.items.length,
+        createdAtIso: nowIso,
+        updatedAtIso: nowIso,
+      };
+      const items: QuestionBankItemRecord[] = parsed.items.map((item, idx) => ({
+        itemId: `qbi_${Date.now()}_${idx + 1}_${Math.random().toString(36).slice(2, 6)}`,
+        bankId,
+        teacherUid: handlers.teacherUid,
+        orderIndex: idx + 1,
+        stemText: item.stemText,
+        optionA: item.optionA,
+        optionB: item.optionB,
+        optionC: item.optionC,
+        optionD: item.optionD,
+        optionE: item.optionE,
+        correctOption: item.correctOption,
+        explanation: item.explanation,
+      }));
+      await handlers.onSaveQuestionBank(bank, items);
+      setSelectedBankId(bankId);
+      setBankImportTitle('');
+      setBankImportTopic('');
+      if (parsed.errors.length > 0) {
+        handlers.onNotify(
+          'info',
+          `${items.length} soal berhasil diimpor ke Bank Soal (${parsed.errors.length} baris dilewati karena belum lengkap).`
+        );
+      }
+    } catch (err) {
+      handlers.onNotify(
+        'error',
+        err instanceof Error ? err.message : 'Gagal membaca file impor Bank Soal.'
+      );
+    } finally {
+      setBankImportingBusy(false);
+    }
+  };
+
+  const handleLoadExternalBankPack = async (packId: string) => {
+    if (!handlers.onSaveQuestionBank) return;
+    const pack = EXTERNAL_PAI_QUESTION_BANKS.find((p) => p.bankId === packId);
+    if (!pack) return;
+    setBankImportingBusy(true);
+    try {
+      const bankId = `bank_${pack.bankId}_${Date.now().toString(36)}`;
+      const nowIso = new Date().toISOString();
+      const bank: QuestionBankRecord = {
+        bankId,
+        teacherUid: handlers.teacherUid,
+        title: pack.title,
+        gradeLevel: pack.gradeLevel,
+        topic: pack.topic,
+        description: pack.description,
+        sourceType: 'EXTERNAL_FILE',
+        questionCount: pack.items.length,
+        createdAtIso: nowIso,
+        updatedAtIso: nowIso,
+      };
+      const items: QuestionBankItemRecord[] = pack.items.map((item, idx) => ({
+        itemId: `qbi_${Date.now()}_${idx + 1}_${Math.random().toString(36).slice(2, 6)}`,
+        bankId,
+        teacherUid: handlers.teacherUid,
+        orderIndex: idx + 1,
+        stemText: item.stemText,
+        optionA: item.optionA,
+        optionB: item.optionB,
+        optionC: item.optionC,
+        optionD: item.optionD,
+        optionE: item.optionE,
+        correctOption: item.correctOption,
+        explanation: item.explanation,
+      }));
+      await handlers.onSaveQuestionBank(bank, items);
+      setSelectedBankId(bankId);
+    } catch (err) {
+      handlers.onNotify(
+        'error',
+        err instanceof Error ? err.message : 'Gagal memuat paket bank soal eksternal.'
+      );
+    } finally {
+      setBankImportingBusy(false);
+    }
+  };
+
+  const handleApplyBankSourceToAssessment = async (
+    sourceId: string,
+    targetAssessmentId: string,
+    targetPacket: QuestionPacketType
+  ) => {
+    if (!handlers.onSaveQuestionsBatch || !targetAssessmentId || !sourceId) return;
+    const bankItems = savedBankItems.filter((i) => i.bankId === sourceId);
+    const externalPack = EXTERNAL_PAI_QUESTION_BANKS.find((p) => p.bankId === sourceId);
+    const sourceItems =
+      bankItems.length > 0
+        ? bankItems
+        : externalPack
+          ? externalPack.items
+          : [];
+    if (sourceItems.length === 0) {
+      handlers.onNotify('error', 'Bank soal yang dipilih belum memiliki butir soal.');
+      return;
+    }
+
+    const existingCount = data.uhQuestions.filter(
+      (q) => q.assessmentId === targetAssessmentId && q.packetType === targetPacket
+    ).length;
+    const stamp = Date.now();
+    const questions: UhQuestionRecord[] = [];
+    const answerKeys: UhAnswerKeyRecord[] = [];
+    sourceItems.forEach((item, idx) => {
+      const qId = `q_${stamp}_${idx + 1}_${Math.random().toString(36).slice(2, 6)}`;
+      questions.push({
+        questionId: qId,
+        assessmentId: targetAssessmentId,
+        teacherUid: handlers.teacherUid,
+        packetType: targetPacket,
+        orderIndex: existingCount + idx + 1,
+        stemText: item.stemText,
+        optionA: item.optionA,
+        optionB: item.optionB,
+        optionC: item.optionC,
+        optionD: item.optionD,
+        optionE: item.optionE,
+      });
+      answerKeys.push({
+        questionId: qId,
+        assessmentId: targetAssessmentId,
+        teacherUid: handlers.teacherUid,
+        correctOption: item.correctOption,
+        explanation: item.explanation || '',
+      });
+    });
+
+    setAssigningBankBusy(true);
+    try {
+      await handlers.onSaveQuestionsBatch(questions, answerKeys);
+    } catch (err) {
+      handlers.onNotify(
+        'error',
+        err instanceof Error ? err.message : 'Gagal menyalin bank soal ke penilaian tujuan.'
+      );
+    } finally {
+      setAssigningBankBusy(false);
+    }
+  };
+
+  const handleDirectImportToCurrentAssessment = async (file: File) => {
+    if (!questionModalAss || !handlers.onSaveQuestionsBatch) return;
+    setQuickImportBusy(true);
+    try {
+      const parsed = await parseImportedCbtQuestions(file, questionModalAss.gradeLevel);
+      if (parsed.items.length === 0) {
+        handlers.onNotify(
+          'error',
+          parsed.errors[0] || 'File tidak berisi butir soal pilihan A–E yang valid.'
+        );
+        return;
+      }
+      const existingCount = data.uhQuestions.filter(
+        (q) => q.assessmentId === questionModalAss.assessmentId && q.packetType === qPacket
+      ).length;
+      const stamp = Date.now();
+      const questions: UhQuestionRecord[] = [];
+      const answerKeys: UhAnswerKeyRecord[] = [];
+      parsed.items.forEach((item, idx) => {
+        const qId = `q_${stamp}_${idx + 1}_${Math.random().toString(36).slice(2, 6)}`;
+        questions.push({
+          questionId: qId,
+          assessmentId: questionModalAss.assessmentId,
+          teacherUid: handlers.teacherUid,
+          packetType: qPacket,
+          orderIndex: existingCount + idx + 1,
+          stemText: item.stemText,
+          optionA: item.optionA,
+          optionB: item.optionB,
+          optionC: item.optionC,
+          optionD: item.optionD,
+          optionE: item.optionE,
+        });
+        answerKeys.push({
+          questionId: qId,
+          assessmentId: questionModalAss.assessmentId,
+          teacherUid: handlers.teacherUid,
+          correctOption: item.correctOption,
+          explanation: item.explanation || '',
+        });
+      });
+      await handlers.onSaveQuestionsBatch(questions, answerKeys);
+
+      // Simpan otomatis ke Bank Soal agar dapat dipakai ulang kapan saja
+      if (handlers.onSaveQuestionBank) {
+        const bankId = `bank_${stamp}_${Math.random().toString(36).slice(2, 6)}`;
+        const nowIso = new Date().toISOString();
+        await handlers.onSaveQuestionBank(
+          {
+            bankId,
+            teacherUid: handlers.teacherUid,
+            title: `${parsed.bankTitle} (Auto-Arsip)`,
+            gradeLevel: parsed.gradeLevel,
+            topic: parsed.topic || questionModalAss.title,
+            sourceType: 'TEMPLATE_IMPORT',
+            questionCount: parsed.items.length,
+            createdAtIso: nowIso,
+            updatedAtIso: nowIso,
+          },
+          parsed.items.map((item, idx) => ({
+            itemId: `qbi_${stamp}_${idx + 1}_${Math.random().toString(36).slice(2, 6)}`,
+            bankId,
+            teacherUid: handlers.teacherUid,
+            orderIndex: idx + 1,
+            stemText: item.stemText,
+            optionA: item.optionA,
+            optionB: item.optionB,
+            optionC: item.optionC,
+            optionD: item.optionD,
+            optionE: item.optionE,
+            correctOption: item.correctOption,
+            explanation: item.explanation || '',
+          }))
+        );
+      }
+    } catch (err) {
+      handlers.onNotify(
+        'error',
+        err instanceof Error ? err.message : 'Gagal mengimpor file soal ke paket ini.'
+      );
+    } finally {
+      setQuickImportBusy(false);
+    }
   };
 
   const handleTogglePinPortfolio = async (sub: SubmissionRecord) => {
@@ -1798,6 +2165,13 @@ export function AssessmentsModule({
         rightAction={
           !handlers.isReadOnlySemester && (
             <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+              <button
+                type="button"
+                onClick={() => setBankModalOpen(true)}
+                className="clay-btn-soft min-h-[44px] border border-[#14274e]/20 px-3 text-xs font-extrabold text-[#14274e] active:scale-[0.97] sm:px-4"
+              >
+                Bank Soal &amp; Template ({savedBanks.length})
+              </button>
               <button
                 type="button"
                 onClick={() => openCreateAssessment('LATIHAN')}
@@ -2733,85 +3107,173 @@ export function AssessmentsModule({
               )}
 
             {!handlers.isReadOnlySemester && (
-              <form
-                onSubmit={handleAddQuestion}
-                className="space-y-3 rounded-2xl border border-[#14274e]/20 bg-[#f4efdf]/60 p-4"
-              >
-                <p className="text-xs font-extrabold text-[#14274e]">
-                  Tambah Butir Soal Paket {qPacket} (Mendukung Teks Arab Otomatis)
-                </p>
-                <textarea
-                  rows={2}
-                  required
-                  value={qStem}
-                  onChange={(e) => setQStem(e.target.value)}
-                  placeholder="Tulis pertanyaan (boleh menyertakan potongan ayat Al-Qur'an / hadis)..."
-                  className="w-full rounded-xl border border-[#14274e]/30 bg-white p-3 text-sm"
-                />
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <input
-                    type="text"
-                    required
-                    value={optA}
-                    onChange={(e) => setOptA(e.target.value)}
-                    placeholder="Pilihan A (Wajib)"
-                    className="min-h-[42px] rounded-full border border-[#14274e]/30 bg-white px-4 text-xs font-semibold"
-                  />
-                  <input
-                    type="text"
-                    required
-                    value={optB}
-                    onChange={(e) => setOptB(e.target.value)}
-                    placeholder="Pilihan B (Wajib)"
-                    className="min-h-[42px] rounded-full border border-[#14274e]/30 bg-white px-4 text-xs font-semibold"
-                  />
-                  <input
-                    type="text"
-                    value={optC}
-                    onChange={(e) => setOptC(e.target.value)}
-                    placeholder="Pilihan C (Opsional)"
-                    className="min-h-[42px] rounded-full border border-[#14274e]/30 bg-white px-4 text-xs font-semibold"
-                  />
-                  <input
-                    type="text"
-                    value={optD}
-                    onChange={(e) => setOptD(e.target.value)}
-                    placeholder="Pilihan D (Opsional)"
-                    className="min-h-[42px] rounded-full border border-[#14274e]/30 bg-white px-4 text-xs font-semibold"
-                  />
-                  <input
-                    type="text"
-                    value={optE}
-                    onChange={(e) => setOptE(e.target.value)}
-                    placeholder="Pilihan E (Opsional)"
-                    className="min-h-[42px] rounded-full border border-[#14274e]/30 bg-white px-4 text-xs font-semibold"
-                  />
-                  <ThemedSelectButton
-                    label=""
-                    value={correctOpt}
-                    options={['A', 'B', 'C', 'D', 'E'].map((k) => ({
-                      value: k,
-                      label: `Kunci Jawaban Benar: Pilihan ${k}`,
-                    }))}
-                    onChange={(v) => setCorrectOpt(v as 'A' | 'B' | 'C' | 'D' | 'E')}
-                  />
+              <div className="space-y-3">
+                {/* Bar Impor Template & Salin dari Bank Soal */}
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-extrabold text-[#14274e]">
+                      Impor Cepat / Salin dari Bank Soal ke Paket {qPacket}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={downloadCbtQuestionTemplateXlsx}
+                        className="min-h-[36px] rounded-xl border border-slate-200 bg-white px-3 text-[11px] font-bold text-[#14274e] hover:bg-slate-100"
+                      >
+                        Unduh Template Excel
+                      </button>
+                      <label className="inline-flex min-h-[36px] cursor-pointer items-center rounded-xl bg-[#14274e] px-3 text-[11px] font-extrabold text-white hover:bg-[#1e3a6e]">
+                        {quickImportBusy ? 'Mengimpor...' : 'Impor Excel / JSON'}
+                        <input
+                          type="file"
+                          accept=".xlsx,.xls,.csv,.json"
+                          disabled={quickImportBusy}
+                          className="sr-only"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (f) void handleDirectImportToCurrentAssessment(f);
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                  <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <select
+                      value={quickBankPickId}
+                      onChange={(e) => setQuickBankPickId(e.target.value)}
+                      className="min-h-[40px] flex-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-[#14274e]"
+                    >
+                      <option value="">-- Pilih Bank Soal untuk Disalin --</option>
+                      {savedBanks.map((b) => (
+                        <option key={b.bankId} value={b.bankId}>
+                          [Tersimpan] {b.title} ({savedBankItems.filter((i) => i.bankId === b.bankId).length} soal · Kelas {b.gradeLevel})
+                        </option>
+                      ))}
+                      {EXTERNAL_PAI_QUESTION_BANKS.map((pack) => (
+                        <option key={pack.bankId} value={pack.bankId}>
+                          [Bawaan] {pack.title} ({pack.items.length} soal)
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!quickBankPickId || assigningBankBusy}
+                      onClick={() =>
+                        void handleApplyBankSourceToAssessment(
+                          quickBankPickId,
+                          questionModalAss.assessmentId,
+                          qPacket
+                        )
+                      }
+                      className="min-h-[40px] rounded-xl bg-[#059669] px-4 text-xs font-extrabold text-white disabled:opacity-50"
+                    >
+                      {assigningBankBusy ? 'Menyalin...' : 'Salin ke Paket Ini'}
+                    </button>
+                  </div>
                 </div>
-                <input
-                  type="text"
-                  value={explanation}
-                  onChange={(e) => setExplanation(e.target.value)}
-                  placeholder="Pembahasan singkat (ditampilkan setelah latihan soal selesai)..."
-                  className="min-h-[42px] w-full rounded-full border border-[#14274e]/30 bg-white px-4 text-xs"
-                />
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    className="min-h-[44px] w-full rounded-full bg-[#059669] px-5 text-xs font-extrabold text-white sm:w-auto"
-                  >
-                    + Simpan Butir Soal
-                  </button>
-                </div>
-              </form>
+
+                <form
+                  onSubmit={handleAddQuestion}
+                  className="space-y-3 rounded-2xl border border-[#14274e]/20 bg-[#f4efdf]/60 p-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-extrabold text-[#14274e]">
+                      {editingQuestionId
+                        ? `Edit Butir Soal Paket ${qPacket}`
+                        : `Tambah Butir Soal Paket ${qPacket} (Pilihan A–E & Mendukung Teks Arab)`}
+                    </p>
+                    {editingQuestionId && (
+                      <button
+                        type="button"
+                        onClick={resetQuestionEditorForm}
+                        className="text-xs font-bold text-[#14274e]/75 underline"
+                      >
+                        Batal Edit
+                      </button>
+                    )}
+                  </div>
+                  <textarea
+                    rows={2}
+                    required
+                    value={qStem}
+                    onChange={(e) => setQStem(e.target.value)}
+                    placeholder="Tulis pertanyaan (boleh menyertakan potongan ayat Al-Qur'an / hadis)..."
+                    className="w-full rounded-xl border border-[#14274e]/30 bg-white p-3 text-sm"
+                  />
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      required
+                      value={optA}
+                      onChange={(e) => setOptA(e.target.value)}
+                      placeholder="Pilihan A (Wajib)"
+                      className="min-h-[42px] rounded-xl border border-[#14274e]/30 bg-white px-3.5 text-xs font-semibold"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={optB}
+                      onChange={(e) => setOptB(e.target.value)}
+                      placeholder="Pilihan B (Wajib)"
+                      className="min-h-[42px] rounded-xl border border-[#14274e]/30 bg-white px-3.5 text-xs font-semibold"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={optC}
+                      onChange={(e) => setOptC(e.target.value)}
+                      placeholder="Pilihan C (Wajib)"
+                      className="min-h-[42px] rounded-xl border border-[#14274e]/30 bg-white px-3.5 text-xs font-semibold"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={optD}
+                      onChange={(e) => setOptD(e.target.value)}
+                      placeholder="Pilihan D (Wajib)"
+                      className="min-h-[42px] rounded-xl border border-[#14274e]/30 bg-white px-3.5 text-xs font-semibold"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={optE}
+                      onChange={(e) => setOptE(e.target.value)}
+                      placeholder="Pilihan E (Wajib)"
+                      className="min-h-[42px] rounded-xl border border-[#14274e]/30 bg-white px-3.5 text-xs font-semibold"
+                    />
+                    <ThemedSelectButton
+                      label=""
+                      value={correctOpt}
+                      options={['A', 'B', 'C', 'D', 'E'].map((k) => ({
+                        value: k,
+                        label: `Kunci Jawaban Benar: Pilihan ${k}`,
+                      }))}
+                      onChange={(v) => setCorrectOpt(v as 'A' | 'B' | 'C' | 'D' | 'E')}
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={explanation}
+                    onChange={(e) => setExplanation(e.target.value)}
+                    placeholder="Pembahasan singkat (tampil langsung pada Mode Latihan Soal)..."
+                    className="min-h-[42px] w-full rounded-xl border border-[#14274e]/30 bg-white px-3.5 text-xs"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={savingQuestionBusy}
+                      className="min-h-[44px] w-full rounded-xl bg-[#059669] px-5 text-xs font-extrabold text-white disabled:opacity-50 sm:w-auto"
+                    >
+                      {savingQuestionBusy
+                        ? 'Menyimpan...'
+                        : editingQuestionId
+                          ? 'Simpan Perubahan Soal'
+                          : '+ Simpan Butir Soal'}
+                    </button>
+                  </div>
+                </form>
+              </div>
             )}
 
             <div className="space-y-2.5">
@@ -2832,13 +3294,34 @@ export function AssessmentsModule({
                           {idx + 1}. <ArabicAwareText text={q.stemText} />
                         </p>
                         {!handlers.isReadOnlySemester && (
-                          <button
-                            type="button"
-                            onClick={() => handlers.onDeleteQuestion(q.questionId)}
-                            className="min-h-[38px] shrink-0 rounded-full border border-[#14274e]/20 px-3 font-bold text-red-800 hover:bg-[#ffb4a8]/30"
-                          >
-                            Hapus
-                          </button>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingQuestionId(q.questionId);
+                                setQStem(q.stemText);
+                                setOptA(q.optionA);
+                                setOptB(q.optionB);
+                                setOptC(q.optionC || '');
+                                setOptD(q.optionD || '');
+                                setOptE(q.optionE || '');
+                                setCorrectOpt(
+                                  (key?.correctOption as 'A' | 'B' | 'C' | 'D' | 'E') || 'A'
+                                );
+                                setExplanation(key?.explanation || '');
+                              }}
+                              className="min-h-[36px] rounded-xl border border-[#14274e]/20 px-3 font-bold text-[#14274e] hover:bg-[#f4efdf]"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handlers.onDeleteQuestion(q.questionId)}
+                              className="min-h-[36px] rounded-xl border border-[#14274e]/20 px-3 font-bold text-red-800 hover:bg-[#ffb4a8]/30"
+                            >
+                              Hapus
+                            </button>
+                          </div>
                         )}
                       </div>
                       <div className="mt-2 grid grid-cols-1 gap-1 text-[#14274e]/80 sm:grid-cols-2">
@@ -2859,6 +3342,281 @@ export function AssessmentsModule({
           </div>
           );
         })()}
+      </ThemedModal>
+
+      {/* Modal Bank Soal PAI & Template CBT (Impor / Ekspor / Pakai Ulang) */}
+      <ThemedModal
+        open={bankModalOpen}
+        title="Bank Soal PAI & Template CBT"
+        onClose={() => setBankModalOpen(false)}
+        maxWidthClass="max-w-4xl"
+      >
+        <div className="space-y-5 text-xs">
+          {/* 1. Unduh Template & Bank Bawaan */}
+          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+            <p className="text-xs font-extrabold text-[#14274e]">
+              1. Unduh Template Soal (Kerjakan di Luar Aplikasi) atau Muat Bank Soal Bawaan
+            </p>
+            <p className="mt-1 text-[#14274e]/75">
+              Anda dapat mengisi soal pilihan ganda A–E di Excel atau JSON menggunakan template resmi, lalu mengunggahnya kembali untuk disimpan permanen sebagai Bank Soal.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={downloadCbtQuestionTemplateXlsx}
+                className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-3.5 font-extrabold text-[#14274e] hover:bg-slate-100"
+              >
+                Unduh Template Excel (.xlsx)
+              </button>
+              <button
+                type="button"
+                onClick={downloadCbtQuestionTemplateJson}
+                className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-3.5 font-extrabold text-[#14274e] hover:bg-slate-100"
+              >
+                Unduh Template JSON (.json)
+              </button>
+            </div>
+            <div className="mt-3 border-t border-slate-200 pt-3">
+              <p className="mb-2 font-bold text-[#14274e]">
+                Paket Contoh Bank Soal Eksternal (src/data/cbtQuestionBank.ts):
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {EXTERNAL_PAI_QUESTION_BANKS.map((pack) => (
+                  <div
+                    key={pack.bankId}
+                    className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-3"
+                  >
+                    <div>
+                      <p className="font-extrabold text-[#14274e]">Kelas {pack.gradeLevel} · {pack.items.length} Soal</p>
+                      <p className="mt-0.5 font-bold text-[#059669]">{pack.topic}</p>
+                      <p className="mt-1 text-[11px] text-[#14274e]/70">{pack.title}</p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={bankImportingBusy}
+                      onClick={() => void handleLoadExternalBankPack(pack.bankId)}
+                      className="mt-2.5 min-h-[36px] rounded-lg bg-[#14274e] px-3 font-extrabold text-white hover:bg-[#1e3a6e] disabled:opacity-50"
+                    >
+                      Simpan ke Bank Soal
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* 2. Impor Excel / JSON ke Bank Soal Baru */}
+          <div className="rounded-2xl border border-[#059669]/30 bg-[#059669]/[0.06] p-4">
+            <p className="font-extrabold text-[#047857]">
+              2. Impor File Soal (.xlsx, .csv, atau .json) Menjadi Bank Soal Reusable
+            </p>
+            <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                type="text"
+                value={bankImportTitle}
+                onChange={(e) => setBankImportTitle(e.target.value)}
+                placeholder="Nama Bank Soal (opsional, default dari nama file)"
+                className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold"
+              />
+              <input
+                type="text"
+                value={bankImportTopic}
+                onChange={(e) => setBankImportTopic(e.target.value)}
+                placeholder="Topik / Bab PAI (opsional)"
+                className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold"
+              />
+            </div>
+            <div className="mt-3">
+              <label className="inline-flex min-h-[42px] cursor-pointer items-center rounded-xl bg-[#059669] px-4 font-extrabold text-white hover:bg-[#047857]">
+                {bankImportingBusy ? 'Sedang Mengimpor...' : '+ Unggah & Simpan ke Bank Soal'}
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.csv,.json"
+                  disabled={bankImportingBusy}
+                  className="sr-only"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) void handleImportFileToBank(f);
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* 3. Daftar Bank Soal Tersimpan & Distribusi ke Latihan/UH */}
+          <div className="space-y-3">
+            <p className="font-extrabold text-[#14274e]">
+              3. Daftar Bank Soal Tersimpan ({savedBanks.length})
+            </p>
+            {savedBanks.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 p-5 text-center text-[#14274e]/70">
+                Belum ada Bank Soal tersimpan. Unggah template soal atau muat paket contoh di atas.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+                <div className="space-y-2 lg:col-span-5">
+                  {savedBanks.map((bank) => {
+                    const count = savedBankItems.filter((i) => i.bankId === bank.bankId).length;
+                    const active = selectedBankId === bank.bankId;
+                    return (
+                      <div
+                        key={bank.bankId}
+                        className={`rounded-xl border p-3 transition-colors ${
+                          active
+                            ? 'border-[#14274e] bg-[#14274e]/[0.05]'
+                            : 'border-slate-200 bg-white'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedBankId(bank.bankId)}
+                          className="w-full text-left"
+                        >
+                          <p className="font-extrabold text-[#14274e]">{bank.title}</p>
+                          <p className="mt-0.5 text-[11px] text-[#059669] font-bold">
+                            Kelas {bank.gradeLevel} · {count} Soal · {bank.topic}
+                          </p>
+                        </button>
+                        <div className="mt-2 flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              exportQuestionBankToXlsx(
+                                bank.title,
+                                savedBankItems.filter((i) => i.bankId === bank.bankId)
+                              )
+                            }
+                            className="min-h-[32px] rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-bold text-[#14274e]"
+                          >
+                            Ekspor Excel
+                          </button>
+                          {handlers.onDeleteQuestionBank && (
+                            <button
+                              type="button"
+                              onClick={() => void handlers.onDeleteQuestionBank?.(bank.bankId)}
+                              className="min-h-[32px] rounded-lg border border-red-200 bg-red-50 px-2.5 text-[11px] font-bold text-red-700"
+                            >
+                              Hapus Bank
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3.5 lg:col-span-7">
+                  {(() => {
+                    const activeBank = savedBanks.find((b) => b.bankId === selectedBankId);
+                    const activeItems = activeBank
+                      ? savedBankItems.filter((i) => i.bankId === activeBank.bankId)
+                      : [];
+                    if (!activeBank) {
+                      return (
+                        <p className="text-[#14274e]/70">
+                          Pilih salah satu Bank Soal di sebelah kiri untuk melihat isi dan menggunakannya ke Latihan/UH.
+                        </p>
+                      );
+                    }
+                    const chosenTargetAss = allCbtTargetAssessments.find(
+                      (a) => a.assessmentId === assignTargetAssId
+                    );
+                    const targetIsPractice = chosenTargetAss
+                      ? isPracticeOnlyAssessment(chosenTargetAss)
+                      : false;
+                    return (
+                      <>
+                        <div className="rounded-xl border border-[#14274e]/15 bg-[#f4efdf]/55 p-3">
+                          <p className="font-extrabold text-[#14274e]">
+                            Gunakan &ldquo;{activeBank.title}&rdquo; ke Latihan / Ulangan Harian
+                          </p>
+                          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                            <select
+                              value={assignTargetAssId}
+                              onChange={(e) => {
+                                const nextId = e.target.value;
+                                setAssignTargetAssId(nextId);
+                                const ass = allCbtTargetAssessments.find(
+                                  (a) => a.assessmentId === nextId
+                                );
+                                if (ass) {
+                                  setAssignTargetPacket(
+                                    isPracticeOnlyAssessment(ass) ? 'LATIHAN' : 'UTAMA'
+                                  );
+                                }
+                              }}
+                              className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold sm:col-span-2"
+                            >
+                              {allCbtTargetAssessments.length === 0 && (
+                                <option value="">Belum ada kartu Latihan/UH</option>
+                              )}
+                              {allCbtTargetAssessments.map((a) => (
+                                <option key={a.assessmentId} value={a.assessmentId}>
+                                  [{isPracticeOnlyAssessment(a) ? 'Latihan' : 'UH'} · Kls {a.gradeLevel}] {a.title}
+                                </option>
+                              ))}
+                            </select>
+                            <select
+                              value={targetIsPractice ? 'LATIHAN' : assignTargetPacket}
+                              disabled={targetIsPractice}
+                              onChange={(e) =>
+                                setAssignTargetPacket(e.target.value as QuestionPacketType)
+                              }
+                              className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold"
+                            >
+                              {targetIsPractice ? (
+                                <option value="LATIHAN">Paket Latihan</option>
+                              ) : (
+                                <>
+                                  <option value="UTAMA">UH Utama</option>
+                                  <option value="REMEDIAL">UH Remedial</option>
+                                </>
+                              )}
+                            </select>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!assignTargetAssId || assigningBankBusy || activeItems.length === 0}
+                            onClick={() =>
+                              void handleApplyBankSourceToAssessment(
+                                activeBank.bankId,
+                                assignTargetAssId,
+                                targetIsPractice ? 'LATIHAN' : assignTargetPacket
+                              )
+                            }
+                            className="mt-2.5 min-h-[40px] w-full rounded-xl bg-[#059669] px-4 font-extrabold text-white disabled:opacity-50"
+                          >
+                            {assigningBankBusy
+                              ? 'Menyalin Butir Soal...'
+                              : `Salin ${activeItems.length} Soal ke Kartu Tujuan`}
+                          </button>
+                        </div>
+
+                        <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                          {activeItems.map((it, idx) => (
+                            <div
+                              key={it.itemId}
+                              className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5"
+                            >
+                              <p className="font-bold text-[#14274e]">
+                                {idx + 1}. <ArabicAwareText text={it.stemText} />
+                              </p>
+                              <p className="mt-1 text-[11px] font-bold text-[#059669]">
+                                Kunci: {it.correctOption}
+                                {it.explanation ? ` · ${it.explanation}` : ''}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       </ThemedModal>
 
       {/* Modal Pemeriksaan Pengumpulan, Penilaian Langsung, Kumpul Tatap Muka & Buka Ulang UH */}

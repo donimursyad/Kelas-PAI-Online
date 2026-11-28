@@ -39,6 +39,7 @@ import {
   createFirestoreDoc,
   createNotificationInFirestore,
   deleteAttendanceSessionFromFirestore,
+  deleteQuestionBankFromSql,
   deleteTahfidzTargetFromFirestore,
   ensureOwnerBootstrapped,
   fetchStudentAssessmentsAndDeadlinesOnce,
@@ -67,6 +68,8 @@ import {
   fetchTeacherTrashItemsOnce,
   fetchTeacherWorkspaceFromFirestore,
   gradeTahfidzSubmissionInFirestore,
+  isDbNotConfiguredError,
+  isSqlUnavailableError,
   loadExtraWorkspaceCache,
   loadWorkspaceCacheWithMeta,
   markChatRoomAsReadInFirestore,
@@ -74,6 +77,8 @@ import {
   reviewSeasonalReportInFirestore,
   saveAttendanceBatchToFirestore,
   saveExtraWorkspaceCache,
+  saveQuestionBankToSql,
+  saveQuestionBatchToSql,
   saveSeasonalJournalToFirestore,
   saveSeasonalProgramToFirestore,
   saveSeasonalReportToFirestore,
@@ -124,6 +129,8 @@ import type {
   NotificationScope,
   PaiWorkspaceData,
   PracticeAttemptRecord,
+  QuestionBankItemRecord,
+  QuestionBankRecord,
   ReportGradeRecord,
   ReportTeacherNoteRecord,
   SchoolClassRecord,
@@ -263,6 +270,21 @@ export default function App() {
     lastNotifRefreshAtRef.current = 0;
   }, []);
 
+  // Pastikan setiap perubahan workspace Guru maupun Siswa langsung tersimpan ke cache lokal
+  // agar muat ulang halaman dalam jendela cache TTL tidak pernah mengembalikan data lama.
+  useEffect(() => {
+    if (!session || session.isSimulation || !session.uid) return;
+    if (
+      workspace.semesters.length === 0 &&
+      workspace.classes.length === 0 &&
+      workspace.assessments.length === 0 &&
+      workspace.students.length === 0
+    ) {
+      return;
+    }
+    saveWorkspaceCache(session.uid, workspace);
+  }, [session, workspace]);
+
   const notify = useCallback((type: 'success' | 'error' | 'info', text: string) => {
     const id = `tst_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev, { id, type, text }]);
@@ -381,48 +403,62 @@ export default function App() {
             email: fbUser.email || undefined,
             label: 'Membuka ruang kerja Guru PAI...',
           });
-          const bootKey = `pai_owner_boot_${fbUser.uid}`;
-          if (isBootstrappedOwner && fbUser.email && sessionStorage.getItem(bootKey) !== '1') {
-            await ensureOwnerBootstrapped(
-              fbUser.uid,
-              fbUser.email,
-              fbUser.displayName || 'Pak Doni (Guru PAI)'
-            );
-            try {
-              sessionStorage.setItem(bootKey, '1');
-            } catch {
-              // Ignore storage errors
-            }
-          }
 
           const cached = loadWorkspaceCacheWithMeta(fbUser.uid);
-          const hasValidTeacherCache =
+          const cachedBelongsToTeacher =
             Boolean(cached) &&
-            Date.now() - (cached?.savedAtMs || 0) < WORKSPACE_CACHE_TTL_MS &&
             (cached?.data.settings.teacherUid === fbUser.uid ||
               Boolean(
                 cached?.data.teachers.some(
                   (t) => t.uid === fbUser.uid || t.teacherId === fbUser.uid
                 )
               ));
+          const hasValidTeacherCache =
+            cachedBelongsToTeacher &&
+            Date.now() - (cached?.savedAtMs || 0) < WORKSPACE_CACHE_TTL_MS;
+
+          const restoreExtraTeacherCache = () => {
+            const extraCached = loadExtraWorkspaceCache(fbUser.uid);
+            if (!extraCached) return;
+            if (extraCached.data.seasonalPrograms) setSeasonalPrograms(extraCached.data.seasonalPrograms);
+            if (extraCached.data.seasonalJournals) setSeasonalJournals(extraCached.data.seasonalJournals);
+            if (extraCached.data.seasonalReports) setSeasonalReports(extraCached.data.seasonalReports);
+            if (extraCached.data.attendanceSessions) setAttendanceSessions(extraCached.data.attendanceSessions);
+            if (extraCached.data.attendanceEntries) setAttendanceEntries(extraCached.data.attendanceEntries);
+            if (extraCached.data.tahfidzTargets) setTahfidzTargets(extraCached.data.tahfidzTargets);
+            if (extraCached.data.tahfidzSubmissions) setTahfidzSubmissions(extraCached.data.tahfidzSubmissions);
+            if (extraCached.data.notifications) setNotifications(extraCached.data.notifications);
+          };
 
           let liveData: PaiWorkspaceData;
+          let fallbackPreviewSimulation = false;
+
           if (hasValidTeacherCache && cached) {
+            const bootKey = `pai_owner_boot_${fbUser.uid}`;
+            if (isBootstrappedOwner && fbUser.email && sessionStorage.getItem(bootKey) !== '1') {
+              try {
+                await ensureOwnerBootstrapped(
+                  fbUser.uid,
+                  fbUser.email,
+                  fbUser.displayName || 'Pak Doni (Guru PAI)'
+                );
+                try {
+                  sessionStorage.setItem(bootKey, '1');
+                } catch {
+                  // Ignore storage errors
+                }
+              } catch (bootErr) {
+                if (!isSqlUnavailableError(bootErr)) {
+                  throw bootErr;
+                }
+                fallbackPreviewSimulation = isDbNotConfiguredError(bootErr);
+              }
+            }
             liveData = cached.data;
             workspaceBootCursorMsRef.current = Math.max(0, (cached.savedAtMs || Date.now()) - 5000);
-            const extraCached = loadExtraWorkspaceCache(fbUser.uid);
-            if (extraCached) {
-              if (extraCached.data.seasonalPrograms) setSeasonalPrograms(extraCached.data.seasonalPrograms);
-              if (extraCached.data.seasonalJournals) setSeasonalJournals(extraCached.data.seasonalJournals);
-              if (extraCached.data.seasonalReports) setSeasonalReports(extraCached.data.seasonalReports);
-              if (extraCached.data.attendanceSessions) setAttendanceSessions(extraCached.data.attendanceSessions);
-              if (extraCached.data.attendanceEntries) setAttendanceEntries(extraCached.data.attendanceEntries);
-              if (extraCached.data.tahfidzTargets) setTahfidzTargets(extraCached.data.tahfidzTargets);
-              if (extraCached.data.tahfidzSubmissions) setTahfidzSubmissions(extraCached.data.tahfidzSubmissions);
-              if (extraCached.data.notifications) setNotifications(extraCached.data.notifications);
-            }
+            restoreExtraTeacherCache();
             const tabSyncKey = `pai_backend_sync_${fbUser.uid}`;
-            if (sessionStorage.getItem(tabSyncKey) !== '1') {
+            if (!fallbackPreviewSimulation && sessionStorage.getItem(tabSyncKey) !== '1') {
               void Promise.all([
                 syncRosterWithBackend(liveData.students, liveData.classes, false, liveData.teachers),
                 syncAnswerKeysWithBackend(liveData.uhAnswerKeys),
@@ -435,27 +471,86 @@ export default function App() {
               });
             }
           } else {
-            liveData = await fetchTeacherWorkspaceFromFirestore(fbUser.uid, {
-              includeSecondaryMaintenance: false,
-            });
-            workspaceBootCursorMsRef.current = Date.now() - 5000;
-            resetLazyLoadFlags();
             try {
-              sessionStorage.setItem(`pai_backend_sync_${fbUser.uid}`, '1');
-            } catch {
-              // Ignore
-            }
-            void Promise.all([
-              fetchTeacherNotificationsOnce(fbUser.uid),
-              fetchTeacherPendingTahfidzSubmissionsOnce(fbUser.uid),
-            ]).then(([initialNotifs, pendingSubs]) => {
-              setNotifications(initialNotifs);
-              setTahfidzSubmissions(pendingSubs);
-              saveExtraWorkspaceCache(fbUser.uid, {
-                notifications: initialNotifs,
-                tahfidzSubmissions: pendingSubs,
+              const bootKey = `pai_owner_boot_${fbUser.uid}`;
+              if (isBootstrappedOwner && fbUser.email && sessionStorage.getItem(bootKey) !== '1') {
+                await ensureOwnerBootstrapped(
+                  fbUser.uid,
+                  fbUser.email,
+                  fbUser.displayName || 'Pak Doni (Guru PAI)'
+                );
+                try {
+                  sessionStorage.setItem(bootKey, '1');
+                } catch {
+                  // Ignore storage errors
+                }
+              }
+              liveData = await fetchTeacherWorkspaceFromFirestore(fbUser.uid, {
+                includeSecondaryMaintenance: false,
               });
-            });
+              workspaceBootCursorMsRef.current = Date.now() - 5000;
+              resetLazyLoadFlags();
+              try {
+                sessionStorage.setItem(`pai_backend_sync_${fbUser.uid}`, '1');
+              } catch {
+                // Ignore
+              }
+              void Promise.all([
+                fetchTeacherNotificationsOnce(fbUser.uid),
+                fetchTeacherPendingTahfidzSubmissionsOnce(fbUser.uid),
+              ])
+                .then(([initialNotifs, pendingSubs]) => {
+                  setNotifications(initialNotifs);
+                  setTahfidzSubmissions(pendingSubs);
+                  saveExtraWorkspaceCache(fbUser.uid, {
+                    notifications: initialNotifs,
+                    tahfidzSubmissions: pendingSubs,
+                  });
+                })
+                .catch(() => {
+                  // Non-fatal background notification load
+                });
+            } catch (loadErr) {
+              if (!isSqlUnavailableError(loadErr)) {
+                throw loadErr;
+              }
+              if (cachedBelongsToTeacher && cached) {
+                liveData = cached.data;
+                fallbackPreviewSimulation = isDbNotConfiguredError(loadErr);
+                workspaceBootCursorMsRef.current = Math.max(0, (cached.savedAtMs || Date.now()) - 5000);
+                restoreExtraTeacherCache();
+                notify(
+                  'info',
+                  fallbackPreviewSimulation
+                    ? 'Mode pratinjau lokal aktif menggunakan data tersimpan sementara.'
+                    : 'Menampilkan data tersimpan sementara sambil menunggu koneksi server.'
+                );
+              } else if (isDbNotConfiguredError(loadErr)) {
+                const seed = createInitialSeedWorkspace(fbUser.uid);
+                const ownerDisplayName = fbUser.displayName?.trim() || 'Pak Doni (Guru PAI)';
+                liveData = {
+                  ...seed,
+                  teachers: seed.teachers.map((t, idx) =>
+                    idx === 0
+                      ? {
+                          ...t,
+                          uid: fbUser.uid,
+                          teacherId: fbUser.uid,
+                          email: fbUser.email || t.email,
+                          fullName: ownerDisplayName,
+                          isOwner: isBootstrappedOwner,
+                        }
+                      : t
+                  ),
+                };
+                fallbackPreviewSimulation = true;
+                workspaceBootCursorMsRef.current = Date.now() - 5000;
+                resetLazyLoadFlags();
+                notify('info', 'Mode pratinjau lokal aktif untuk melihat antarmuka aplikasi.');
+              } else {
+                throw loadErr;
+              }
+            }
           }
 
           sessionStartedIsoRef.current = new Date().toISOString();
@@ -476,7 +571,7 @@ export default function App() {
             role: isBootstrappedOwner ? 'OWNER' : 'GURU',
             displayName: resolvedDisplayName,
             email: fbUser.email || '',
-            isSimulation: false,
+            isSimulation: fallbackPreviewSimulation,
             teacherOwnerUid: fbUser.uid,
           });
           setAuthLoading(false);
@@ -532,6 +627,22 @@ export default function App() {
               'sim_owner_pak_doni',
           });
           setAuthLoading(false);
+
+          // Sinkronisasi latar belakang senyap bila cache > 20 detik agar latihan/UH baru langsung muncul
+          if (Date.now() - (studentCached.savedAtMs || 0) > 20_000) {
+            void fetchStudentWorkspaceFromFirestore(fbUser.uid, undefined, {
+              forceClaimCheck: false,
+            })
+              .then((fresh) => {
+                if (fresh?.workspace) {
+                  setWorkspace(fresh.workspace);
+                  workspaceBootCursorMsRef.current = Date.now() - 5000;
+                }
+              })
+              .catch(() => {
+                // Tetap gunakan cache jika jaringan sedang lambat
+              });
+          }
           return;
         }
 
@@ -603,7 +714,26 @@ export default function App() {
           // Proceed to Firestore direct check even if lookup fetch fails temporarily
         }
 
-        const studentLoaded = await fetchStudentWorkspaceFromFirestore(fbUser.uid, lookupHint);
+        let studentLoaded: { student: StudentRecord; workspace: PaiWorkspaceData } | null = null;
+        let studentSimulationFallback = false;
+        try {
+          studentLoaded = await fetchStudentWorkspaceFromFirestore(fbUser.uid, lookupHint);
+        } catch (stuErr) {
+          if (!isSqlUnavailableError(stuErr)) {
+            throw stuErr;
+          }
+          const staleStudentRec = studentCached?.data.students.find(
+            (s) => s.studentUid === fbUser.uid && s.status === 'AKTIF'
+          );
+          if (studentCached && staleStudentRec) {
+            studentLoaded = { student: staleStudentRec, workspace: studentCached.data };
+            studentSimulationFallback = isDbNotConfiguredError(stuErr);
+            notify('info', 'Menampilkan data tersimpan sementara pada perangkat ini.');
+          } else {
+            throw stuErr;
+          }
+        }
+
         if (studentLoaded) {
           try {
             localStorage.setItem(DEVICE_STUDENT_ACTIVATED_KEY, '1');
@@ -631,34 +761,45 @@ export default function App() {
             email: fbUser.email || studentLoaded.student.googleEmail,
             studentId: studentLoaded.student.studentId,
             nis: studentLoaded.student.nis,
-            isSimulation: false,
+            isSimulation: studentSimulationFallback,
             teacherOwnerUid: resolvedTeacherUid,
           });
-          void Promise.all([
-            fetchStudentBootExtraDataOnce({
-              uid: fbUser.uid,
-              teacherUid: resolvedTeacherUid,
-            }),
-            fetchStudentBroadcastNotificationsOnce({
-              uid: fbUser.uid,
-              teacherUid: resolvedTeacherUid,
-              classId: activeEnr?.classId || studentLoaded.student.activeClassId,
-              gradeLevel: activeEnr?.gradeLevel || studentLoaded.student.activeGradeLevel,
-            }),
-          ]).then(([extraBoot, broadcastNotifs]) => {
-            setSeasonalPrograms(extraBoot.seasonalPrograms);
-            setTahfidzTargets(extraBoot.tahfidzTargets);
-            setTahfidzSubmissions(extraBoot.tahfidzSubmissions);
-            setAttendanceEntries(extraBoot.attendanceEntries);
-            setBroadcastStudentNotifs(broadcastNotifs);
-            saveExtraWorkspaceCache(fbUser.uid, {
-              seasonalPrograms: extraBoot.seasonalPrograms,
-              tahfidzTargets: extraBoot.tahfidzTargets,
-              tahfidzSubmissions: extraBoot.tahfidzSubmissions,
-              attendanceEntries: extraBoot.attendanceEntries,
-              notifications: broadcastNotifs,
-            });
-          });
+          if (!studentSimulationFallback) {
+            void Promise.all([
+              fetchStudentBootExtraDataOnce({
+                uid: fbUser.uid,
+                teacherUid: resolvedTeacherUid,
+              }).catch(() => ({
+                seasonalPrograms: [],
+                tahfidzTargets: [],
+                tahfidzSubmissions: [],
+                attendanceEntries: [],
+              })),
+              fetchStudentBroadcastNotificationsOnce({
+                uid: fbUser.uid,
+                teacherUid: resolvedTeacherUid,
+                classId: activeEnr?.classId || studentLoaded.student.activeClassId,
+                gradeLevel: activeEnr?.gradeLevel || studentLoaded.student.activeGradeLevel,
+              }),
+            ])
+              .then(([extraBoot, broadcastNotifs]) => {
+                setSeasonalPrograms(extraBoot.seasonalPrograms);
+                setTahfidzTargets(extraBoot.tahfidzTargets);
+                setTahfidzSubmissions(extraBoot.tahfidzSubmissions);
+                setAttendanceEntries(extraBoot.attendanceEntries);
+                setBroadcastStudentNotifs(broadcastNotifs);
+                saveExtraWorkspaceCache(fbUser.uid, {
+                  seasonalPrograms: extraBoot.seasonalPrograms,
+                  tahfidzTargets: extraBoot.tahfidzTargets,
+                  tahfidzSubmissions: extraBoot.tahfidzSubmissions,
+                  attendanceEntries: extraBoot.attendanceEntries,
+                  notifications: broadcastNotifs,
+                });
+              })
+              .catch(() => {
+                // Non-fatal background student extra boot
+              });
+          }
         } else {
           // Gmail is verified via Google, prompt student once to bind NIS + NISN
           try {
@@ -673,6 +814,18 @@ export default function App() {
           });
         }
       } catch (err) {
+        if (isSqlUnavailableError(err)) {
+          console.warn('Koneksi ruang kerja belum tersedia sementara:', err instanceof Error ? err.message : String(err));
+          notify(
+            'info',
+            isDbNotConfiguredError(err)
+              ? 'Ruang belajar belum aktif pada mode pratinjau ini.'
+              : 'Layanan data sedang sibuk. Silakan coba kembali sebentar lagi.'
+          );
+          setPendingGoogleClaim(null);
+          await signOut(auth);
+          return;
+        }
         console.error('Gagal memuat ruang kerja Firestore:', err);
         let detail = '';
         if (err instanceof Error && err.message) {
@@ -3354,29 +3507,148 @@ export default function App() {
       },
 
       onSaveQuestionWithKey: async (question: UhQuestionRecord, answerKey: UhAnswerKeyRecord) => {
-        const nextKeys = [
-          ...workspace.uhAnswerKeys.filter((k) => k.questionId !== answerKey.questionId),
-          answerKey,
-        ];
+        const prevQuestions = workspace.uhQuestions;
+        const prevKeys = workspace.uhAnswerKeys;
         setWorkspace((prev) => ({
           ...prev,
           uhQuestions: [
             ...prev.uhQuestions.filter((q) => q.questionId !== question.questionId),
             question,
+          ].sort((a, b) => a.orderIndex - b.orderIndex),
+          uhAnswerKeys: [
+            ...prev.uhAnswerKeys.filter((k) => k.questionId !== answerKey.questionId),
+            answerKey,
           ],
-          uhAnswerKeys: nextKeys,
         }));
-        await syncAnswerKeysWithBackend(nextKeys);
-        if (session && !session.isSimulation) {
-          await upsertFirestoreDoc('uhQuestions', question.questionId, { ...question });
-          await upsertFirestoreDoc('uhAnswerKeys', answerKey.questionId, { ...answerKey });
-          void emitRealtimeSyncSignal({
-            teacherUid: session.teacherOwnerUid,
-            scope: 'ALL_STUDENTS',
-            domains: ['uhQuestions'],
-          });
+
+        try {
+          if (session && !session.isSimulation) {
+            await upsertFirestoreDoc('uhQuestions', question.questionId, { ...question });
+            await upsertFirestoreDoc('uhAnswerKeys', answerKey.questionId, { ...answerKey });
+            await syncAnswerKeysWithBackend([answerKey]);
+            void emitRealtimeSyncSignal({
+              teacherUid: session.teacherOwnerUid,
+              scope: 'ALL_STUDENTS',
+              domains: ['uhQuestions'],
+            });
+          } else {
+            await syncAnswerKeysWithBackend([answerKey]);
+          }
+          notify('success', 'Butir soal dan kunci jawaban berhasil disimpan.');
+        } catch (err) {
+          setWorkspace((prev) => ({
+            ...prev,
+            uhQuestions: prevQuestions,
+            uhAnswerKeys: prevKeys,
+          }));
+          notify('error', 'Gagal menyimpan butir soal ke database. Periksa koneksi lalu coba lagi.');
+          throw err;
         }
-        notify('success', 'Butir soal dan kunci jawaban server berhasil ditambahkan.');
+      },
+
+      onSaveQuestionsBatch: async (
+        questions: UhQuestionRecord[],
+        answerKeys: UhAnswerKeyRecord[]
+      ) => {
+        if (questions.length === 0) return;
+        const prevQuestions = workspace.uhQuestions;
+        const prevKeys = workspace.uhAnswerKeys;
+        const qIds = new Set(questions.map((q) => q.questionId));
+        const kIds = new Set(answerKeys.map((k) => k.questionId));
+
+        setWorkspace((prev) => ({
+          ...prev,
+          uhQuestions: [
+            ...prev.uhQuestions.filter((q) => !qIds.has(q.questionId)),
+            ...questions,
+          ].sort((a, b) => a.orderIndex - b.orderIndex),
+          uhAnswerKeys: [
+            ...prev.uhAnswerKeys.filter((k) => !kIds.has(k.questionId)),
+            ...answerKeys,
+          ],
+        }));
+
+        try {
+          if (session && !session.isSimulation) {
+            await saveQuestionBatchToSql(questions, answerKeys);
+            void emitRealtimeSyncSignal({
+              teacherUid: session.teacherOwnerUid,
+              scope: 'ALL_STUDENTS',
+              domains: ['uhQuestions'],
+            });
+          } else {
+            await syncAnswerKeysWithBackend(answerKeys);
+          }
+          notify('success', `${questions.length} butir soal berhasil ditambahkan.`);
+        } catch (err) {
+          setWorkspace((prev) => ({
+            ...prev,
+            uhQuestions: prevQuestions,
+            uhAnswerKeys: prevKeys,
+          }));
+          notify('error', 'Gagal menyimpan batch soal ke database. Periksa koneksi internet Anda.');
+          throw err;
+        }
+      },
+
+      onSaveQuestionBank: async (bank: QuestionBankRecord, items: QuestionBankItemRecord[]) => {
+        const prevBanks = workspace.questionBanks || [];
+        const prevItems = workspace.questionBankItems || [];
+        const normalizedBank: QuestionBankRecord = {
+          ...bank,
+          questionCount: items.length,
+          updatedAtIso: new Date().toISOString(),
+        };
+        setWorkspace((prev) => ({
+          ...prev,
+          questionBanks: [
+            ...(prev.questionBanks || []).filter((b) => b.bankId !== bank.bankId),
+            normalizedBank,
+          ],
+          questionBankItems: [
+            ...(prev.questionBankItems || []).filter((it) => it.bankId !== bank.bankId),
+            ...items,
+          ].sort((a, b) => a.orderIndex - b.orderIndex),
+        }));
+
+        try {
+          if (session && !session.isSimulation) {
+            await saveQuestionBankToSql(normalizedBank, items, true);
+          }
+          notify('success', `Bank Soal "${normalizedBank.title}" (${items.length} soal) tersimpan.`);
+        } catch (err) {
+          setWorkspace((prev) => ({
+            ...prev,
+            questionBanks: prevBanks,
+            questionBankItems: prevItems,
+          }));
+          notify('error', 'Gagal menyimpan Bank Soal ke database.');
+          throw err;
+        }
+      },
+
+      onDeleteQuestionBank: async (bankId: string) => {
+        const prevBanks = workspace.questionBanks || [];
+        const prevItems = workspace.questionBankItems || [];
+        setWorkspace((prev) => ({
+          ...prev,
+          questionBanks: (prev.questionBanks || []).filter((b) => b.bankId !== bankId),
+          questionBankItems: (prev.questionBankItems || []).filter((it) => it.bankId !== bankId),
+        }));
+        try {
+          if (session && !session.isSimulation) {
+            await deleteQuestionBankFromSql(bankId);
+          }
+          notify('info', 'Bank Soal berhasil dihapus.');
+        } catch (err) {
+          setWorkspace((prev) => ({
+            ...prev,
+            questionBanks: prevBanks,
+            questionBankItems: prevItems,
+          }));
+          notify('error', 'Gagal menghapus Bank Soal dari database.');
+          throw err;
+        }
       },
 
       onDeleteQuestion: async (questionId: string) => {
