@@ -1642,7 +1642,7 @@ export function TeacherWorkspace({
                             >
                               Riwayat &amp; Kelas
                             </button>
-                            {!handlers.isReadOnlySemester && stu.isActivated && (
+                            {!handlers.isReadOnlySemester && (stu.isActivated || stu.studentUid || stu.googleEmail) && (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1762,7 +1762,7 @@ export function TeacherWorkspace({
                                 >
                                   Riwayat &amp; Kelas
                                 </button>
-                                {!handlers.isReadOnlySemester && stu.isActivated && (
+                                {!handlers.isReadOnlySemester && (stu.isActivated || stu.studentUid || stu.googleEmail) && (
                                   <button
                                     type="button"
                                     onClick={() =>
