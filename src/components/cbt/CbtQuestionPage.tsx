@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { CBT_CONFIG } from '../../config/cbtConfig';
 import type { OptionLetter } from '../../data/cbtQuestionBank';
-import { ArabicAwareText } from '../SharedUI';
+import { ArabicAwareParagraphs, ArabicAwareText } from '../SharedUI';
 import { CbtQuestionNavPanel } from './CbtQuestionNavPanel';
 import type {
   CbtExamMode,
@@ -125,7 +125,7 @@ export function CbtQuestionPage({
         </div>
 
         <div className="mt-4 text-sm leading-relaxed font-semibold text-[#14274e] sm:text-base">
-          <ArabicAwareText text={question.stemText} />
+          <ArabicAwareParagraphs text={question.stemText} />
         </div>
 
         <div className="mt-5 space-y-2.5">

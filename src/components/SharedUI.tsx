@@ -164,6 +164,40 @@ export function ArabicAwareText({
 }
 
 /**
+ * Menampilkan teks soal per baris: setiap baris yang dipisah Enter di sumber
+ * menjadi blok sendiri. Baris berhuruf Arab diratakan kanan.
+ */
+export function ArabicAwareParagraphs({
+  text,
+  className = '',
+}: {
+  text?: string;
+  className?: string;
+}) {
+  if (!text) return null;
+  const lines = text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+  return (
+    <div className={`space-y-2 ${className}`}>
+      {lines.map((line, idx) => {
+        const isArabic = containsArabicScript(line);
+        return (
+          <div
+            key={idx}
+            dir={isArabic ? 'rtl' : 'ltr'}
+            className={isArabic ? 'text-right' : ''}
+          >
+            <ArabicAwareText text={line} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
  * Dialog Pop-up Bertema (PRD Bagian 3 & 9.2: tepi 2px #14274e, di tengah layar, latar buram).
  */
 export function ThemedModal({

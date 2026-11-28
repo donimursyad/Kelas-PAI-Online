@@ -1,7 +1,7 @@
 import React from 'react';
 import { ArrowLeft, CheckCircle2, HelpCircle, RotateCcw, XCircle } from 'lucide-react';
 import { CBT_CONFIG } from '../../config/cbtConfig';
-import { ArabicAwareText } from '../SharedUI';
+import { ArabicAwareParagraphs, ArabicAwareText } from '../SharedUI';
 import type { CbtResultSummary } from './types';
 
 interface CbtResultPageProps {
@@ -138,9 +138,9 @@ export function CbtResultPage({
                   </span>
                 </div>
 
-                <p className="mt-2.5 font-semibold leading-relaxed text-[#14274e]">
-                  <ArabicAwareText text={q.stemText} />
-                </p>
+                <div className="mt-2.5 font-semibold leading-relaxed text-[#14274e]">
+                  <ArabicAwareParagraphs text={q.stemText} />
+                </div>
 
                 <div className="mt-3 space-y-1.5 text-xs">
                   <p className="text-slate-700">
