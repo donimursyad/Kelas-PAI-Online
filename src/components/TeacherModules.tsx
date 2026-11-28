@@ -1229,9 +1229,13 @@ export function MaterialsModule({
 export function AssessmentsModule({
   data,
   handlers,
+  focusTarget,
+  onFocusHandled,
 }: {
   data: PaiWorkspaceData;
   handlers: WorkspaceHandlers;
+  focusTarget?: { assessmentId: string; classId?: string } | null;
+  onFocusHandled?: () => void;
 }) {
   const [gradeFilter, setGradeFilter] = useState<GradeLevel>('X');
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'LATIHAN' | 'UH' | 'TUGAS'>('ALL');
@@ -1298,6 +1302,20 @@ export function AssessmentsModule({
     Record<string, { raw: string; comment: string }>
   >({});
   const [savingInlineKey, setSavingInlineKey] = useState<string | null>(null);
+
+  // Saat notifikasi tugas diklik, langsung buka pengumpulan tugas yang dimaksud
+  useEffect(() => {
+    if (!focusTarget) return;
+    const targetAss = data.assessments.find((a) => a.assessmentId === focusTarget.assessmentId);
+    if (targetAss) {
+      setGradeFilter(targetAss.gradeLevel);
+      setTypeFilter('ALL');
+      setInspectAss(targetAss);
+      setInspectClassId(focusTarget.classId || '');
+      setInspectFilter('ALL');
+    }
+    onFocusHandled?.();
+  }, [focusTarget]);
   const [revisionPromptSub, setRevisionPromptSub] = useState<SubmissionRecord | null>(null);
   const [revisionNoteText, setRevisionNoteText] = useState('');
 

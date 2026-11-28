@@ -220,6 +220,10 @@ export function TeacherWorkspace({
   }, [activeMenu, onMenuActive]);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [changePassOpen, setChangePassOpen] = useState(false);
+  const [focusAssessment, setFocusAssessment] = useState<{
+    assessmentId: string;
+    classId?: string;
+  } | null>(null);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [seedingBusy, setSeedingBusy] = useState(false);
   const hasTeacherPasswordProvider =
@@ -603,6 +607,9 @@ export function TeacherWorkspace({
       return;
     }
     if (notif.targetTab === 'TUGAS_UH' || notif.category === 'TUGAS' || notif.category === 'UH') {
+      if (notif.targetRefId) {
+        setFocusAssessment({ assessmentId: notif.targetRefId, classId: notif.classId });
+      }
       handleSelectMenu('TUGAS_UH');
       return;
     }
@@ -1642,7 +1649,7 @@ export function TeacherWorkspace({
                             >
                               Riwayat &amp; Kelas
                             </button>
-                            {!handlers.isReadOnlySemester && (stu.isActivated || stu.studentUid || stu.googleEmail) && (
+                            {!handlers.isReadOnlySemester && stu.isActivated && (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1762,7 +1769,7 @@ export function TeacherWorkspace({
                                 >
                                   Riwayat &amp; Kelas
                                 </button>
-                                {!handlers.isReadOnlySemester && (stu.isActivated || stu.studentUid || stu.googleEmail) && (
+                                {!handlers.isReadOnlySemester && stu.isActivated && (
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -1847,7 +1854,14 @@ export function TeacherWorkspace({
             />
           )}
           {activeMenu === 'MATERI' && <MaterialsModule data={data} handlers={handlers} />}
-          {activeMenu === 'TUGAS_UH' && <AssessmentsModule data={data} handlers={handlers} />}
+          {activeMenu === 'TUGAS_UH' && (
+            <AssessmentsModule
+              data={data}
+              handlers={handlers}
+              focusTarget={focusAssessment}
+              onFocusHandled={() => setFocusAssessment(null)}
+            />
+          )}
           {activeMenu === 'HAFALAN' && (
             <TeacherTahfidzWorkspace
               session={session}
