@@ -1199,19 +1199,6 @@ export function StudentWorkspace({
           {/* TAB 1: BERANDA SISWA (3D Pastel Clay Layout) */}
           {activeTab === 'BERANDA' && (
             <div>
-            {/* Karakter 3D Clay: dipindahkan ke paling atas dasbor */}
-                {/* Karakter Siswa 3D Clay Sesuai Gender (L = Laki-laki, P = Perempuan) */}
-                <div className="mb-5">
-                  <ClayCharacterTipCard
-                    role="STUDENT"
-                    gender={student.gender === 'P' ? 'P' : 'L'}
-                    altName={student.fullName}
-                    tipTitle={studentTipConfig.title}
-                    tipBody={studentTipConfig.body}
-                    tipActionLabel={studentTipConfig.actionLabel}
-                    onTipAction={studentTipConfig.onAction}
-                  />
-                </div>
               <div className="lg:hidden">
                 <PageHeader
                   kicker={`KELAS ${currentEnrollment?.className || student.activeClassName || '–'} • NIS ${student.nis}`}
@@ -1230,6 +1217,19 @@ export function StudentWorkspace({
                   }
                 />
               </div>
+              {/* Karakter 3D Clay: di bawah ucapan (tampilan HP) */}
+                {/* Karakter Siswa 3D Clay Sesuai Gender (L = Laki-laki, P = Perempuan) */}
+                <div className="mb-5">
+                  <ClayCharacterTipCard
+                    role="STUDENT"
+                    gender={student.gender === 'P' ? 'P' : 'L'}
+                    altName={student.fullName}
+                    tipTitle={studentTipConfig.title}
+                    tipBody={studentTipConfig.body}
+                    tipActionLabel={studentTipConfig.actionLabel}
+                    onTipAction={studentTipConfig.onAction}
+                  />
+                </div>
 
               {/* Strip Akses Kegiatan Aktif */}
               {visibleSeasonalPrograms.length > 0 && (

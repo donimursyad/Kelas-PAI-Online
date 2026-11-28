@@ -1071,7 +1071,25 @@ export function TeacherWorkspace({
           {/* 1. DASBOR GURU (3D Pastel Clay Layout) */}
           {activeMenu === 'DASBOR' && (
             <div>
-            {/* Karakter 3D Clay: dipindahkan ke paling atas dasbor */}
+              <div className="lg:hidden">
+                <PageHeader
+                  kicker={`TAHUN AJARAN ${activeSemester?.academicYearLabel || '2026/2027'} • ${activeSemester?.term || 'GANJIL'}`}
+                  title="Dasbor Guru PAI"
+                  subtitle="Ringkasan aktivitas kelas, distribusi instrumen penilaian, dan progres ketuntasan siswa."
+                  rightAction={
+                    session.role === 'OWNER' && onStartStudentPreview ? (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewModalOpen(true)}
+                        className="clay-btn-emerald min-h-[42px] rounded-2xl px-4 text-xs"
+                      >
+                        Uji Tampilan Siswa
+                      </button>
+                    ) : undefined
+                  }
+                />
+              </div>
+              {/* Karakter 3D Clay: di bawah ucapan (tampilan HP) */}
                 <div className="mb-5">
                   <ClayCharacterTipCard
                     role="TEACHER"
@@ -1093,24 +1111,6 @@ export function TeacherWorkspace({
                     }
                   />
                 </div>
-              <div className="lg:hidden">
-                <PageHeader
-                  kicker={`TAHUN AJARAN ${activeSemester?.academicYearLabel || '2026/2027'} • ${activeSemester?.term || 'GANJIL'}`}
-                  title="Dasbor Guru PAI"
-                  subtitle="Ringkasan aktivitas kelas, distribusi instrumen penilaian, dan progres ketuntasan siswa."
-                  rightAction={
-                    session.role === 'OWNER' && onStartStudentPreview ? (
-                      <button
-                        type="button"
-                        onClick={() => setPreviewModalOpen(true)}
-                        className="clay-btn-emerald min-h-[42px] rounded-2xl px-4 text-xs"
-                      >
-                        Uji Tampilan Siswa
-                      </button>
-                    ) : undefined
-                  }
-                />
-              </div>
 
               {/* Tombol Inisialisasi Data Contoh Kurikulum PAI bila Firestore Baru Kosong */}
               {!session.isSimulation && activeClasses.length === 0 && (
