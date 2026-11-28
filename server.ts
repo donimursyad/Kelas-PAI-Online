@@ -3826,38 +3826,44 @@ export function createExpressAppSync(): express.Express {
       });
       return;
     }
+    // Hilangkan duplikat per questionId (ambil yang terakhir), lalu simpan sekaligus per bagian
+    const dedupedKeys = new Map<string, VaultAnswerKey>();
     for (const k of answerKeys) {
       if (k.questionId && k.assessmentId && k.correctOption) {
+        dedupedKeys.set(k.questionId, k);
         vaultState.uhKeysByQuestionId[k.questionId] = {
           questionId: k.questionId,
           assessmentId: k.assessmentId,
           correctOption: k.correctOption,
           explanation: k.explanation || '',
         };
-        try {
-          await db
-            .insert(schema.uhAnswerKeys)
-            .values({
-              questionId: k.questionId,
-              assessmentId: k.assessmentId,
-              teacherUid: teacher.uid,
-              correctOption: k.correctOption,
-              explanation: k.explanation || '',
-              createdAt: new Date(),
+      }
+    }
+    const keyRows = Array.from(dedupedKeys.values()).map((k) => ({
+      questionId: k.questionId,
+      assessmentId: k.assessmentId,
+      teacherUid: teacher.uid,
+      correctOption: k.correctOption,
+      explanation: k.explanation || '',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }));
+    for (let start = 0; start < keyRows.length; start += 200) {
+      try {
+        await db
+          .insert(schema.uhAnswerKeys)
+          .values(keyRows.slice(start, start + 200))
+          .onConflictDoUpdate({
+            target: schema.uhAnswerKeys.questionId,
+            set: {
+              assessmentId: sql`excluded.assessment_id`,
+              correctOption: sql`excluded.correct_option`,
+              explanation: sql`excluded.explanation`,
               updatedAt: new Date(),
-            })
-            .onConflictDoUpdate({
-              target: schema.uhAnswerKeys.questionId,
-              set: {
-                assessmentId: k.assessmentId,
-                correctOption: k.correctOption,
-                explanation: k.explanation || '',
-                updatedAt: new Date(),
-              },
-            });
-        } catch (err) {
-          console.warn('SQL uhAnswerKeys upsert warning:', err);
-        }
+            },
+          });
+      } catch (err) {
+        console.warn('SQL uhAnswerKeys batch upsert warning:', err);
       }
     }
     saveVaultState(vaultState);

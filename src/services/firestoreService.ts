@@ -403,16 +403,26 @@ export async function syncRosterWithBackend(
   }
 }
 
+let lastSyncedAnswerKeysSignature = '';
+
 export async function syncAnswerKeysWithBackend(
   answerKeys: UhAnswerKeyRecord[]
 ): Promise<void> {
+  // Lewati jika kunci jawaban tidak berubah sejak sinkronisasi terakhir
+  const signature = JSON.stringify(
+    answerKeys
+      .map((k) => [k.questionId, k.assessmentId, k.correctOption, k.explanation || ''])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
+  );
+  if (signature === lastSyncedAnswerKeysSignature) return;
   try {
     const headers = await buildOptionalAuthHeaders();
-    await fetch('/api/uh/sync-keys', {
+    const res = await fetch('/api/uh/sync-keys', {
       method: 'POST',
       headers,
       body: JSON.stringify({ answerKeys }),
     });
+    if (res.ok) lastSyncedAnswerKeysSignature = signature;
   } catch {
     // Non-fatal in offline preview
   }
