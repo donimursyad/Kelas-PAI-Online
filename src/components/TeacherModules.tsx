@@ -1921,7 +1921,8 @@ export function AssessmentsModule({
         ...existingScore,
         penaltyAppliedPercent: calc.appliedPenaltyPercent,
         effectiveScore: calc.effectiveScore,
-      };
+      isPublishedToStudent: false,
+    };
     });
     await handlers.onUpdateSubmission(
       { ...sub, penaltyWaivedByTeacher: nextWaived },
@@ -4806,11 +4807,19 @@ export function GradesModule({
 
   const handlePublishClassScores = async () => {
     if (!currentClass) return;
+    // Hanya nilai yang belum terbit (atau berubah tanpa Perbarui Nilai) yang dikirim
     const classScores = data.scores
       .filter(
-        (sc) => sc.semesterId === data.activeSemesterId && sc.classId === currentClass.classId
+        (sc) =>
+          sc.semesterId === data.activeSemesterId &&
+          sc.classId === currentClass.classId &&
+          sc.isPublishedToStudent !== true
       )
       .map((sc) => ({ ...sc, isPublishedToStudent: true }));
+    if (classScores.length === 0) {
+      handlers.onNotify('info', `Semua nilai kelas ${currentClass.className} sudah terbit.`);
+      return;
+    }
     const deadlineIds = data.deadlines
       .filter(
         (d) => d.semesterId === data.activeSemesterId && d.classId === currentClass.classId

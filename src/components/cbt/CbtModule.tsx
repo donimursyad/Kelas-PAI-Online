@@ -715,7 +715,7 @@ export function CbtModule({
           const prevScore = ownScores.find(
             (s) => s.assessmentId === selectedCard.assessment.assessmentId
           );
-          const resolvedPublished = data.isPublishedToStudent ?? dl?.scoresPublished ?? true;
+          const resolvedPublished = true; // Nilai CBT langsung terbit ke siswa
 
           let scoreRecord: AssessmentScoreRecord;
           if (activeAttempt.attemptKind === 'REMEDIAL' && prevScore) {

@@ -3799,9 +3799,14 @@ export default function App() {
         });
 
         if (session && !session.isSimulation) {
-          for (const sc of scoresBatch) {
-            await upsertFirestoreDoc('assessmentScores', sc.scoreId, { ...sc });
-          }
+          // Simpan nilai beberapa sekaligus (8 per kelompok) agar tidak menunggu satu per satu
+      for (let i = 0; i < scoresBatch.length; i += 8) {
+        await Promise.all(
+          scoresBatch
+            .slice(i, i + 8)
+            .map((sc) => upsertFirestoreDoc('assessmentScores', sc.scoreId, { ...sc }))
+        );
+      }
           if (publishDeadlineIds) {
             for (const dlId of publishDeadlineIds) {
               const found = workspace.deadlines.find((d) => d.deadlineId === dlId);
