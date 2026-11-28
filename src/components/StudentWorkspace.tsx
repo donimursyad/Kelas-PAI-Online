@@ -178,7 +178,7 @@ export function StudentWorkspace({
   chatRooms = [],
   simulationMessagesByRoom = {},
   notifications = [],
-  notificationReadState = null,
+  notificationReadState,
   seasonalPrograms = [],
   seasonalJournals = [],
   seasonalReports = [],

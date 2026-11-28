@@ -68,7 +68,7 @@ export function CbtQuestionNavPanel({
             </span>
           </div>
 
-          <div className="grid grid-cols-5 gap-2 sm:grid-cols-10">
+          <div className="grid grid-cols-5 gap-2 sm:grid-cols-8 lg:grid-cols-6">
             {questions.map((q, idx) => {
               const isFlagged = flaggedSet.has(q.questionId);
               const isAnswered = Boolean(answers[q.questionId]);
@@ -93,7 +93,7 @@ export function CbtQuestionNavPanel({
                   onClick={() => onJumpToIndex(idx)}
                   aria-label={`Soal nomor ${idx + 1}: ${statusText}${isCurrent ? ' (sedang dibuka)' : ''}`}
                   aria-current={isCurrent ? 'step' : undefined}
-                  className={`flex min-h-[40px] items-center justify-center rounded-lg border text-xs font-extrabold tabular-nums transition-all active:scale-95 ${tileClasses} ${
+                  className={`flex aspect-square min-h-0 items-center justify-center rounded-lg border text-xs font-extrabold tabular-nums transition-all active:scale-95 ${tileClasses} ${
                     isCurrent ? 'ring-2 ring-[#14274e] ring-offset-2' : ''
                   }`}
                 >

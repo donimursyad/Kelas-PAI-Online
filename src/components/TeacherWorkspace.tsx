@@ -176,7 +176,7 @@ export function TeacherWorkspace({
   chatRooms = [],
   simulationMessagesByRoom = {},
   notifications = [],
-  notificationReadState = null,
+  notificationReadState,
   seasonalPrograms = [],
   seasonalJournals = [],
   seasonalReports = [],
