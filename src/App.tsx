@@ -3673,6 +3673,24 @@ export default function App() {
         submission: SubmissionRecord,
         updatedScore?: AssessmentScoreRecord
       ) => {
+        const prevSubmission = workspace.submissions.find(
+          (s) => s.submissionId === submission.submissionId
+        );
+        if (submission.revisionRequested && !prevSubmission?.revisionRequested && submission.studentUid) {
+          const revAss = workspace.assessments.find(
+            (a) => a.assessmentId === submission.assessmentId
+          );
+          emitRealtimeNotification({
+            recipientScope: 'USER',
+            recipientUid: submission.studentUid,
+            classId: submission.classId,
+            category: 'TUGAS',
+            title: 'Permintaan Revisi Tugas',
+            body: `${revAss?.title || 'Tugas'}: ${submission.revisionNote || 'Silakan perbaiki dan unggah ulang.'}`,
+            targetTab: 'TUGAS',
+            targetRefId: submission.assessmentId,
+          });
+        }
         setWorkspace((prev) => {
           const subExists = prev.submissions.some(
             (s) => s.submissionId === submission.submissionId

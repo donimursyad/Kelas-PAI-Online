@@ -205,6 +205,7 @@ export function StudentWorkspace({
   onLogout,
 }: StudentWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<StudentTabId>('BERANDA');
+  const [focusRef, setFocusRef] = useState('');
 
   useEffect(() => {
     onTabActive?.(activeTab);
@@ -612,6 +613,7 @@ export function StudentWorkspace({
   }, [activeTab, visibleTahfidzTargets.length]);
 
   const handleNotificationTargetNavigate = (notif: NotificationRecord) => {
+    setFocusRef(notif.targetRefId || '');
     if (notif.targetTab === 'HAFALAN' && visibleTahfidzTargets.length > 0) {
       handleSelectTab('HAFALAN');
       return;
@@ -638,6 +640,27 @@ export function StudentWorkspace({
     }
     handleSelectTab('BERANDA');
   };
+
+  // Gulir ke item yang dimaksud notifikasi (nilai, tugas, ulangan, materi) lalu beri sorotan sebentar
+  useEffect(() => {
+    if (!focusRef) return;
+    let highlighted: HTMLElement | null = null;
+    const scrollTimer = window.setTimeout(() => {
+      const el = document.getElementById(`focus-${focusRef}`);
+      if (!el) return;
+      highlighted = el;
+      el.style.boxShadow = '0 0 0 3px #059669';
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 300);
+    const clearTimer = window.setTimeout(() => {
+      if (highlighted) highlighted.style.boxShadow = '';
+      setFocusRef('');
+    }, 4500);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [activeTab, focusRef]);
 
   const studentNavItems: Array<{
     id: StudentTabId;
@@ -1436,6 +1459,7 @@ export function StudentWorkspace({
                               return (
                                 <div
                                   key={sc.scoreId}
+                                  id={`focus-${sc.assessmentId}`}
                                   className="clay-inset p-3.5 text-xs"
                                 >
                                   <div className="flex items-center justify-between gap-2">
@@ -1546,6 +1570,7 @@ export function StudentWorkspace({
                     return (
                       <div
                         key={task.assessmentId}
+                        id={`focus-${task.assessmentId}`}
                         className="clay-card p-5"
                       >
                         <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
@@ -1749,7 +1774,7 @@ export function StudentWorkspace({
 
                         <div className="mt-4 divide-y divide-[#14274e]/10 border-t border-[#14274e]/10">
                           {chMats.map((m) => (
-                            <div key={m.materialId} className="py-4">
+                            <div key={m.materialId} id={`focus-${m.materialId}`} className="py-4">
                               <h4 className="text-sm font-extrabold text-[#14274e]">{m.title}</h4>
                               {m.contentMode === 'ARTICLE' && m.sanitizedArticleHtml && (
                                 <div

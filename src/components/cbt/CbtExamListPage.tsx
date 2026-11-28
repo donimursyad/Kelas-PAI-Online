@@ -58,6 +58,7 @@ export function CbtExamListPage({
     return (
       <article
         key={`${item.assessment.assessmentId}_${item.attemptKind}`}
+        id={`focus-${item.assessment.assessmentId}`}
         className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition-colors hover:border-slate-300 sm:p-5"
       >
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
