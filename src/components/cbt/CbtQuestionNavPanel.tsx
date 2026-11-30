@@ -1,5 +1,5 @@
-import React from 'react';
-import { ChevronDown, ChevronUp, LayoutGrid } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { LayoutGrid, X } from 'lucide-react';
 import type { CbtRenderedQuestion } from './types';
 import type { OptionLetter } from '../../data/cbtQuestionBank';
 
@@ -27,17 +27,26 @@ export function CbtQuestionNavPanel({
   const flaggedCount = questions.filter((q) => flaggedSet.has(q.questionId)).length;
   const unansweredCount = Math.max(0, questions.length - answeredCount);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onToggleOpen();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onToggleOpen]);
+
+  if (!isOpen) return null;
+
   return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#14274e]/40 p-4" onClick={(e) => { if (e.target === e.currentTarget) onToggleOpen(); }}>
     <section
       aria-label="Panel Nomor Soal"
-      className="rounded-xl border border-slate-200 bg-white shadow-xs"
+      aria-modal="true"
+      role="dialog"
+      className="w-full max-w-md max-h-[80vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xl"
     >
-      <button
-        type="button"
-        onClick={onToggleOpen}
-        aria-expanded={isOpen}
-        className="flex min-h-[46px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-slate-50"
-      >
+      <div className="mb-3 flex items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold text-[#14274e] sm:text-sm">
           <LayoutGrid className="h-4 w-4 text-[#14274e]" />
           <span>Panel Nomor Soal</span>
@@ -45,14 +54,16 @@ export function CbtQuestionNavPanel({
             ({answeredCount} dijawab · {flaggedCount} ragu · {unansweredCount} belum)
           </span>
         </div>
-        <span className="flex shrink-0 items-center gap-1 text-xs font-bold text-[#14274e]">
-          <span>{isOpen ? 'Tutup' : 'Buka'}</span>
-          {isOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-        </span>
-      </button>
-
-      {isOpen && (
-        <div className="border-t border-slate-200 px-4 py-3.5">
+        <button
+          type="button"
+          onClick={onToggleOpen}
+          aria-label="Tutup daftar soal"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+      <div>
           <div className="mb-3 flex flex-wrap items-center gap-4 text-[11px] font-bold text-slate-700">
             <span className="inline-flex items-center gap-1.5">
               <span className="h-3.5 w-3.5 rounded border border-slate-300 bg-slate-100" />
@@ -90,7 +101,7 @@ export function CbtQuestionNavPanel({
                 <button
                   key={q.questionId}
                   type="button"
-                  onClick={() => onJumpToIndex(idx)}
+                  onClick={() => { onJumpToIndex(idx); onToggleOpen(); }}
                   aria-label={`Soal nomor ${idx + 1}: ${statusText}${isCurrent ? ' (sedang dibuka)' : ''}`}
                   aria-current={isCurrent ? 'step' : undefined}
                   className={`flex aspect-square min-h-0 items-center justify-center rounded-lg border text-xs font-extrabold tabular-nums transition-all active:scale-95 ${tileClasses} ${
@@ -102,8 +113,8 @@ export function CbtQuestionNavPanel({
               );
             })}
           </div>
-        </div>
-      )}
+      </div>
     </section>
+    </div>
   );
 }

@@ -50,6 +50,58 @@ async function getFreshFirebaseIdToken(forceRefresh = false): Promise<string> {
   }
 }
 
+const PERSIST_AVATAR_PREFIX = 'pai_protected_img:';
+const PERSIST_MAX_CHARS = 350000;
+
+/** Ambil URL gambar yang sudah pernah dimuat (memori atau penyimpanan lokal) tanpa menunggu jaringan. */
+export function getCachedProtectedBlobUrl(fileId: string): string | null {
+  const cleanId = String(fileId || '').trim();
+  if (!cleanId) return null;
+  const mem = protectedBlobUrlCache.get(cleanId);
+  if (mem) return mem;
+  try {
+    const persisted = localStorage.getItem(PERSIST_AVATAR_PREFIX + cleanId);
+    if (persisted) {
+      protectedBlobUrlCache.set(cleanId, persisted);
+      return persisted;
+    }
+  } catch {
+    // Penyimpanan lokal tidak tersedia; lanjut tanpa cache.
+  }
+  return null;
+}
+
+/** Hapus cache bila gambar gagal dimuat, supaya tidak terus dipakai. */
+export function invalidateProtectedBlobUrl(fileId: string): void {
+  const cleanId = String(fileId || '').trim();
+  if (!cleanId) return;
+  protectedBlobUrlCache.delete(cleanId);
+  try {
+    localStorage.removeItem(PERSIST_AVATAR_PREFIX + cleanId);
+  } catch {
+    // abaikan
+  }
+}
+
+function persistProtectedImage(cleanId: string, blob: Blob): void {
+  if (!blob.type.startsWith('image/') || blob.size > 250000) return;
+  try {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl || dataUrl.length > PERSIST_MAX_CHARS) return;
+      try {
+        localStorage.setItem(PERSIST_AVATAR_PREFIX + cleanId, dataUrl);
+      } catch {
+        // kuota penuh; abaikan
+      }
+    };
+    reader.readAsDataURL(blob);
+  } catch {
+    // abaikan
+  }
+}
+
 export async function fetchProtectedFileBlobUrl(fileId: string): Promise<string | null> {
   const cleanId = String(fileId || '').trim();
   if (!cleanId) return null;
@@ -79,6 +131,7 @@ export async function fetchProtectedFileBlobUrl(fileId: string): Promise<string 
       if (!blob || blob.size === 0) return null;
       const objUrl = URL.createObjectURL(blob);
       protectedBlobUrlCache.set(cleanId, objUrl);
+      persistProtectedImage(cleanId, blob);
       return objUrl;
     } catch {
       return null;

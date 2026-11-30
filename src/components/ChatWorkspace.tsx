@@ -370,10 +370,10 @@ export function ChatWorkspace({
         }
       />
 
-      <div className="clay-card grid grid-cols-1 overflow-hidden lg:h-[calc(100vh-215px)] lg:min-h-[540px] lg:grid-cols-[330px_1fr]">
+      <div className="clay-card grid grid-cols-1 overflow-hidden lg:h-[calc(100vh-215px)] lg:min-h-[540px] lg:grid-cols-[330px_1fr] lg:grid-rows-[minmax(0,1fr)]">
         {/* Panel Daftar Ruang Chat */}
         <div
-          className={`flex flex-col border-b border-[#14274e]/10 bg-[#faf5e6]/80 lg:border-r lg:border-b-0 ${
+          className={`flex min-h-0 flex-col border-b border-[#14274e]/10 bg-[#faf5e6]/80 lg:border-r lg:border-b-0 ${
             mobileShowThread ? 'hidden lg:flex' : 'flex'
           }`}
         >

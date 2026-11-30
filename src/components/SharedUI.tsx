@@ -2,7 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, animate, motion, useMotionValue } from 'motion/react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
-import { fetchProtectedFileBlobUrl } from '../lib/driveUploadClient';
+import {
+  fetchProtectedFileBlobUrl,
+  getCachedProtectedBlobUrl,
+  invalidateProtectedBlobUrl,
+} from '../lib/driveUploadClient';
 import { containsArabicScript, resolveSafeEmbedUrl } from '../lib/gradingEngine';
 
 export interface ToastMessage {
@@ -55,13 +59,20 @@ export function ProtectedAvatar({
   roundedClass?: string;
   bgClass?: string;
 }) {
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [blobUrl, setBlobUrl] = useState<string | null>(() =>
+    fileId ? getCachedProtectedBlobUrl(fileId) : null
+  );
 
   useEffect(() => {
     let active = true;
     const cleanId = (fileId || '').trim();
     if (!cleanId) {
       setBlobUrl(null);
+      return;
+    }
+    const cachedUrl = getCachedProtectedBlobUrl(cleanId);
+    if (cachedUrl) {
+      setBlobUrl(cachedUrl);
       return;
     }
     void fetchProtectedFileBlobUrl(cleanId).then((url) => {
@@ -88,7 +99,10 @@ export function ProtectedAvatar({
         src={blobUrl}
         alt={`Foto ${name}`}
         className={`${sizeClass} ${roundedClass} shrink-0 border border-[#14274e]/15 bg-[#f4efdf] object-cover`}
-        onError={() => setBlobUrl(null)}
+        onError={() => {
+          invalidateProtectedBlobUrl(fileId || '');
+          setBlobUrl(null);
+        }}
       />
     );
   }
@@ -1338,7 +1352,7 @@ export function ToastHost({
 }) {
   return (
     <div
-      className="pointer-events-none fixed top-[max(0.65rem,env(safe-area-inset-top))] right-3 left-3 z-50 mx-auto flex max-w-md flex-col gap-2 sm:right-5 sm:left-auto sm:mx-0 sm:w-[390px]"
+      className="pointer-events-none fixed top-[max(0.65rem,env(safe-area-inset-top))] right-3 left-3 z-[45] mx-auto flex max-w-md flex-col gap-2 sm:right-5 sm:left-auto sm:mx-0 sm:w-[390px]"
       aria-live="polite"
     >
       <AnimatePresence initial={false}>
@@ -1412,6 +1426,9 @@ export function ToastHost({
   );
 }
 
+// Tampilan "Pasang Aplikasi ke HP" disembunyikan sementara. Ubah ke true untuk menampilkannya kembali.
+const SHOW_PWA_INSTALL_BUTTON = false;
+
 /**
  * Tombol & Panduan Pemasangan Aplikasi Web ke Layar HP (Android / iPhone PWA).
  * Otomatis tersembunyi bila aplikasi sudah berjalan dalam mode standalone (terpasang).
@@ -1426,7 +1443,7 @@ export function PWAInstallButton({
   const { isInstallable, isInstalled, isIOS, isEmbeddedIframe, install } = usePWAInstall();
   const [guideOpen, setGuideOpen] = useState(false);
 
-  if (isInstalled) {
+  if (!SHOW_PWA_INSTALL_BUTTON || isInstalled) {
     return null;
   }
 

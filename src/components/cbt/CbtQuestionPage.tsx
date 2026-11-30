@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -10,9 +10,9 @@ import {
   XCircle,
 } from 'lucide-react';
 import { CBT_CONFIG } from '../../config/cbtConfig';
+import { CbtQuestionNavPanel } from './CbtQuestionNavPanel';
 import type { OptionLetter } from '../../data/cbtQuestionBank';
 import { ArabicAwareParagraphs, ArabicAwareText } from '../SharedUI';
-import { CbtQuestionNavPanel } from './CbtQuestionNavPanel';
 import type {
   CbtExamMode,
   CbtPracticeFeedbackItem,
@@ -60,6 +60,10 @@ export function CbtQuestionPage({
 }: CbtQuestionPageProps) {
   const question = questions[currentIndex];
   if (!question) return null;
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    scrollerRef.current?.scrollTo({ top: 0 });
+  }, [currentIndex]);
 
   const isUh = mode === 'UH';
   const showFiveMinWarning =
@@ -80,7 +84,12 @@ export function CbtQuestionPage({
   const isLast = currentIndex === questions.length - 1;
 
   return (
-    <div id="cbt-soal-atas" className="mx-auto max-w-3xl scroll-mt-24 space-y-4 px-3.5 py-5 pb-20 sm:px-6 sm:py-6 lg:grid lg:max-w-5xl lg:grid-cols-[minmax(0,1fr)_280px] lg:items-start lg:gap-5 lg:space-y-0">
+    <>
+    <div
+      id="cbt-soal-atas"
+      ref={scrollerRef}
+      className="mx-auto min-h-0 w-full max-w-3xl flex-1 scroll-mt-4 space-y-4 overflow-y-auto px-3.5 py-5 sm:px-6 sm:py-6"
+    >
       {showFiveMinWarning && (
         <div
           role="alert"
@@ -93,19 +102,6 @@ export function CbtQuestionPage({
           </span>
         </div>
       )}
-
-      {/* Panel Nomor Soal: di samping kartu soal di laptop, di atas kartu soal di HP */}
-      <div className="lg:col-start-2 lg:row-start-1 lg:sticky lg:top-24">
-        <CbtQuestionNavPanel
-          questions={questions}
-          currentIndex={currentIndex}
-          answers={answers}
-          flaggedIds={flaggedIds}
-          isOpen={navPanelOpen}
-          onToggleOpen={onToggleNavPanel}
-          onJumpToIndex={onJumpToIndex}
-        />
-      </div>
 
       {/* Kartu 1 Soal per Layar */}
       <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
@@ -215,9 +211,12 @@ export function CbtQuestionPage({
           </div>
         )}
 
-        {/* Bar Navigasi Bawah */}
-        <div className="mt-6 flex flex-col gap-2.5 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+      </article>
+    </div>
+    <div className="shrink-0 border-t border-slate-200 bg-white px-3.5 py-3 sm:px-6">
+      <div className="mx-auto max-w-3xl">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="grid grid-cols-3 gap-2 sm:flex sm:items-center">
             <button
               type="button"
               disabled={isFirst || submittingBusy}
@@ -241,6 +240,15 @@ export function CbtQuestionPage({
             >
               <Flag className="h-3.5 w-3.5" />
               <span>Ragu-ragu</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleNavPanel}
+              aria-expanded={navPanelOpen}
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-xs font-bold text-[#14274e] transition-colors hover:bg-slate-50"
+            >
+              <span>Daftar Soal</span>
             </button>
           </div>
 
@@ -279,7 +287,17 @@ export function CbtQuestionPage({
             )}
           </div>
         </div>
-      </article>
+      </div>
     </div>
+    <CbtQuestionNavPanel
+      questions={questions}
+      currentIndex={currentIndex}
+      answers={answers}
+      flaggedIds={flaggedIds}
+      isOpen={navPanelOpen}
+      onToggleOpen={onToggleNavPanel}
+      onJumpToIndex={onJumpToIndex}
+    />
+    </>
   );
 }

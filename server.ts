@@ -4225,9 +4225,26 @@ export function createExpressAppSync(): express.Express {
       }
     }
 
+    // Penyebut nilai harus jumlah soal resmi paket di server, bukan jumlah soal yang kebetulan
+    // terkirim dari klien. Jika klien hanya mengirim sebagian soal, sisanya dihitung salah
+    // (bukan dihapus), sehingga 38 benar dari 40 tidak pernah menjadi 100.
+    const expectedPacketType =
+      attemptKind === 'REMEDIAL' ? 'REMEDIAL' : mode === 'LATIHAN' ? 'LATIHAN' : 'UTAMA';
+    const officialRows = await db
+      .select({ questionId: schema.uhQuestions.questionId })
+      .from(schema.uhQuestions)
+      .where(
+        and(
+          eq(schema.uhQuestions.assessmentId, assessmentId),
+          eq(schema.uhQuestions.packetType, expectedPacketType)
+        )
+      );
+    const scoreDenominator =
+      officialRows.length > 0 ? Math.max(questionIds.length, officialRows.length) : questionIds.length;
+
     const wrongCount = Math.max(0, answeredCount - correctCount);
-    const unansweredCount = Math.max(0, questionIds.length - answeredCount);
-    const computedScore = Math.round((correctCount / questionIds.length) * 10000) / 100;
+    const unansweredCount = Math.max(0, scoreDenominator - answeredCount);
+    const computedScore = Math.round((correctCount / scoreDenominator) * 10000) / 100;
     const submittedAtIso = new Date(serverNowMs).toISOString();
     const finalStatus: 'TERKIRIM' | 'OTOMATIS_TERKIRIM' =
       autoSubmitted || isPastWindow ? 'OTOMATIS_TERKIRIM' : 'TERKIRIM';

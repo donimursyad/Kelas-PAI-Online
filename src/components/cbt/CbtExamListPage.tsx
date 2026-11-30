@@ -46,7 +46,9 @@ export function CbtExamListPage({
     const statusInfo = getStatusPresentation(item.status);
   const dueMs = item.deadline?.dueAtIso ? Date.parse(item.deadline.dueAtIso) : NaN;
   const tenggatLewat =
-    !Number.isNaN(dueMs) && getServerNowMs() > dueMs && item.status !== 'SEDANG_DIKERJAKAN';
+    !Number.isNaN(dueMs) &&
+    getServerNowMs() > dueMs &&
+    (item.mode === 'LATIHAN' || item.status !== 'SEDANG_DIKERJAKAN');
     const isPractice = item.mode === 'LATIHAN';
     const hasQuestions = item.questionCount > 0;
     const canStartUh =

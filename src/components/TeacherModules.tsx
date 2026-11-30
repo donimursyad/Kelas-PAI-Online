@@ -1485,8 +1485,14 @@ export function AssessmentsModule({
     }
   };
 
-  const handleSaveAssessmentForm = async (e: React.FormEvent) => {
+  const [assConfirmOpen, setAssConfirmOpen] = useState(false);
+  const [assSaving, setAssSaving] = useState(false);
+  const handleSaveAssessmentForm = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!assTitle.trim()) return;
+    setAssConfirmOpen(true);
+  };
+  const performSaveAssessmentForm = async () => {
     if (!assTitle.trim()) return;
     const assessmentId =
       editingAss?.assessmentId ||
@@ -1533,6 +1539,7 @@ export function AssessmentsModule({
       };
     });
 
+    setAssSaving(true);
     try {
       await handlers.onSaveAssessment(record, nextDeadlines);
       setModalOpen(false);
@@ -1543,6 +1550,9 @@ export function AssessmentsModule({
           ? err.message
           : 'Gagal menyimpan kartu penilaian ke server. Periksa koneksi Anda.'
       );
+    } finally {
+      setAssSaving(false);
+      setAssConfirmOpen(false);
     }
   };
 
@@ -2385,6 +2395,14 @@ export function AssessmentsModule({
         onClose={() => setModalOpen(false)}
         maxWidthClass="max-w-2xl"
       >
+        <ConfirmDialog
+          open={assConfirmOpen}
+          title="Simpan pengaturan ini?"
+          description="Tenggat dan pengaturan akan langsung berlaku untuk siswa. Pastikan data sudah benar."
+          confirmLabel={assSaving ? 'Menyimpan...' : 'Ya, Simpan'}
+          onConfirm={() => void performSaveAssessmentForm()}
+          onCancel={() => setAssConfirmOpen(false)}
+        />
         <form onSubmit={handleSaveAssessmentForm} className="space-y-4">
           <div
             className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${
@@ -2710,7 +2728,7 @@ export function AssessmentsModule({
               type="submit"
               className="min-h-[44px] w-full rounded-2xl bg-[#059669] px-5 text-xs font-extrabold text-white shadow-[0_6px_16px_rgba(5,150,105,0.22)] transition-colors duration-100 hover:bg-[#047857] active:scale-[0.97] sm:w-auto"
             >
-              {editingAss ? 'Simpan Perubahan' : 'Simpan Pengaturan'}
+              {assSaving ? 'Menyimpan...' : editingAss ? 'Simpan Perubahan' : 'Simpan Pengaturan'}
             </button>
           </div>
         </form>
@@ -4843,7 +4861,18 @@ export function GradesModule({
     setScoreModalStudentId(null);
   };
 
+  const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
+  const [publishBusy, setPublishBusy] = useState(false);
   const handlePublishClassScores = async () => {
+    setPublishBusy(true);
+    try {
+      await performPublishClassScores();
+    } finally {
+      setPublishBusy(false);
+      setPublishConfirmOpen(false);
+    }
+  };
+  const performPublishClassScores = async () => {
     if (!currentClass) return;
     // Hanya nilai yang belum terbit (atau berubah tanpa Perbarui Nilai) yang dikirim
     const classScores = data.scores
@@ -4991,11 +5020,19 @@ export function GradesModule({
                 </button>
                 <button
                   type="button"
-                  onClick={handlePublishClassScores}
+                  onClick={() => setPublishConfirmOpen(true)}
                   className="clay-btn-emerald min-h-[44px] px-4 text-xs font-extrabold active:scale-[0.97]"
                 >
-                  Publikasikan Nilai Kelas
+                  {publishBusy ? 'Memproses...' : 'Publikasikan Nilai Kelas'}
                 </button>
+                <ConfirmDialog
+                  open={publishConfirmOpen}
+                  title="Publikasikan nilai kelas?"
+                  description="Nilai yang belum terbit akan langsung tampil di beranda setiap siswa. Pastikan nilai sudah diperiksa."
+                  confirmLabel={publishBusy ? 'Memproses...' : 'Ya, Publikasikan'}
+                  onConfirm={() => void handlePublishClassScores()}
+                  onCancel={() => setPublishConfirmOpen(false)}
+                />
               </>
             )}
             <button
@@ -6075,6 +6112,15 @@ export function SettingsDriveBackupModule({
   onRestoreBackupWorkspace?: (result: BackupRestoreResult) => Promise<void>;
 }) {
   const [form, setForm] = useState<SystemSettingRecord>(data.settings);
+  const [cachedDriveConnected] = useState<boolean | null>(() => {
+    try {
+      const v = localStorage.getItem('pai_drive_connected_v1');
+      return v === null ? null : v === '1';
+    } catch {
+      return null;
+    }
+  });
+  const [driveStatusLoaded, setDriveStatusLoaded] = useState(false);
   const [sysStatus, setSysStatus] = useState<{
     driveConnected: boolean;
     driveAuthMode?: 'REFRESH_TOKEN' | 'SESSION_TOKEN' | 'NONE';
@@ -6098,6 +6144,8 @@ export function SettingsDriveBackupModule({
   const [busyBackup, setBusyBackup] = useState(false);
   const [busyCleanup, setBusyCleanup] = useState(false);
   const [busyDriveSwitch, setBusyDriveSwitch] = useState(false);
+  const driveKnown = driveStatusLoaded || cachedDriveConnected !== null;
+  const driveOn = sysStatus ? sysStatus.driveConnected : cachedDriveConnected === true;
   const [parsedBackup, setParsedBackup] = useState<ParsedBackupEnvelope | null>(null);
   const [resetStudentLinksOnRestore, setResetStudentLinksOnRestore] = useState(true);
   const [busyParseRestore, setBusyParseRestore] = useState(false);
@@ -6141,6 +6189,12 @@ export function SettingsDriveBackupModule({
       };
       if (body.status === 'ok' && body.data) {
         setSysStatus(body.data);
+        setDriveStatusLoaded(true);
+        try {
+          localStorage.setItem('pai_drive_connected_v1', body.data.driveConnected ? '1' : '0');
+        } catch {
+          // abaikan
+        }
       }
     } catch {
       // Ignore offline
@@ -6179,8 +6233,22 @@ export function SettingsDriveBackupModule({
     };
   }, [data.settings]);
 
-  const handleSaveGradingSettings = async (e: React.FormEvent) => {
+  const [gradingConfirmOpen, setGradingConfirmOpen] = useState(false);
+  const [gradingSaving, setGradingSaving] = useState(false);
+  const handleSaveGradingSettings = (e: React.FormEvent) => {
     e.preventDefault();
+    setGradingConfirmOpen(true);
+  };
+  const performSaveGradingSettings = async () => {
+    setGradingSaving(true);
+    try {
+      await runSaveGradingSettings();
+    } finally {
+      setGradingSaving(false);
+      setGradingConfirmOpen(false);
+    }
+  };
+  const runSaveGradingSettings = async () => {
     const bobotTugas = Math.max(0, Math.min(100, Math.round(Number(form.bobotTugas) || 0)));
     const bobotUh = Math.max(0, Math.min(100, Math.round(Number(form.bobotUh) || 0)));
     const bobotPas = Math.max(0, Math.min(100, Math.round(Number(form.bobotPas) || 0)));
@@ -6603,6 +6671,14 @@ export function SettingsDriveBackupModule({
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Pengaturan Rumus & Batas Nilai Tuntas */}
+        <ConfirmDialog
+          open={gradingConfirmOpen}
+          title="Simpan pengaturan akademik?"
+          description="Batas nilai tuntas dan bobot penilaian akan dipakai untuk perhitungan nilai berikutnya."
+          confirmLabel={gradingSaving ? 'Menyimpan...' : 'Ya, Simpan'}
+          onConfirm={() => void performSaveGradingSettings()}
+          onCancel={() => setGradingConfirmOpen(false)}
+        />
         <form
           onSubmit={handleSaveGradingSettings}
           className="clay-card space-y-4 p-5"
@@ -6875,7 +6951,7 @@ export function SettingsDriveBackupModule({
             type="submit"
             className="clay-btn-emerald min-h-[44px] w-full px-5 text-xs font-extrabold active:scale-[0.97]"
           >
-            Simpan Pengaturan Akademik
+            {gradingSaving ? 'Menyimpan...' : 'Simpan Pengaturan Akademik'}
           </button>
         </form>
 
@@ -6890,7 +6966,7 @@ export function SettingsDriveBackupModule({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-extrabold text-[#14274e]">Status Google Drive:</span>
-                  {sysStatus?.driveConnected ? (
+                  {driveOn ? (
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-[#059669]/30 bg-[#059669]/15 px-3 py-0.5 text-[11px] font-extrabold text-[#047857]">
                       <span className="h-2 w-2 rounded-full bg-[#059669]" />
                       Terhubung
@@ -6903,7 +6979,7 @@ export function SettingsDriveBackupModule({
                   )}
                 </div>
                 <p className="mt-1 text-[11px] text-[#14274e]/85">
-                  {sysStatus?.driveConnected ? (
+                  {driveOn ? (
                     <>
                       Google Drive aktif pada akun{' '}
                       <strong className="text-[#14274e]">
@@ -6924,7 +7000,7 @@ export function SettingsDriveBackupModule({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {sysStatus?.driveConnected && (
+                {driveOn && (
                   <button
                     type="button"
                     disabled={busyDriveSwitch}
@@ -6938,11 +7014,11 @@ export function SettingsDriveBackupModule({
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={Boolean(sysStatus?.driveConnected)}
-                  disabled={busyDriveSwitch}
+                  aria-checked={driveOn}
+                  disabled={busyDriveSwitch || !driveKnown}
                   onClick={() => void handleToggleGoogleDrive()}
                   className={`inline-flex min-h-[44px] shrink-0 items-center justify-between gap-3 rounded-2xl border px-3.5 py-2 text-xs font-extrabold transition-colors duration-150 disabled:opacity-60 ${
-                    sysStatus?.driveConnected
+                    driveOn
                       ? 'border-[#059669]/35 bg-white text-[#047857] hover:bg-[#059669]/5'
                       : 'border-[#14274e]/20 bg-[#14274e] text-[#f4efdf] hover:bg-[#1e3a6e]'
                   }`}
@@ -6950,19 +7026,21 @@ export function SettingsDriveBackupModule({
                   <span>
                     {busyDriveSwitch
                       ? 'Memproses...'
-                      : sysStatus?.driveConnected
+                      : !driveKnown
+                        ? 'Memeriksa...'
+                      : driveOn
                         ? 'Putuskan Drive'
                         : 'Hubungkan Drive'}
                   </span>
                   <span
                     aria-hidden="true"
                     className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                      sysStatus?.driveConnected ? 'bg-[#059669]' : 'bg-white/25'
+                      driveOn ? 'bg-[#059669]' : 'bg-white/25'
                     }`}
                   >
                     <span
                       className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                        sysStatus?.driveConnected ? 'translate-x-6' : 'translate-x-1'
+                        driveOn ? 'translate-x-6' : 'translate-x-1'
                       }`}
                     />
                   </span>

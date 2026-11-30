@@ -125,7 +125,7 @@ export function CbtModule({
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answersByQId, setAnswersByQId] = useState<Record<string, OptionLetter>>({});
   const [flaggedIds, setFlaggedIds] = useState<string[]>([]);
-  const [navPanelOpen, setNavPanelOpen] = useState(true);
+  const [navPanelOpen, setNavPanelOpen] = useState(false);
   const [draftSeed, setDraftSeed] = useState('');
 
   const [startingBusy, setStartingBusy] = useState(false);
@@ -901,7 +901,14 @@ export function CbtModule({
   }
 
   return (
-    <div className="min-h-[70vh] rounded-xl border border-slate-200 bg-[#f8f9fb]">
+    <div
+      className={`rounded-xl border border-slate-200 bg-[#f8f9fb] ${
+        stage === 'EXAM'
+          ? 'flex h-[calc(100dvh-10rem)] min-h-[460px] flex-col overflow-hidden'
+          : 'min-h-[70vh]'
+      }`}
+    >
+      <div className="shrink-0">
       <CbtHeader
         stage={stage}
         title={selectedCard?.assessment.title || 'Ujian CBT PAI'}
@@ -912,6 +919,7 @@ export function CbtModule({
         totalQuestions={renderedQuestions.length}
         onExitToList={handleExitToList}
       />
+      </div>
 
       {stage === 'INSTRUCTIONS' && selectedCard && (
         <CbtInstructionsPage
