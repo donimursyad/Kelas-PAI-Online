@@ -58,12 +58,13 @@ export function CbtQuestionPage({
   onNext,
   onRequestSubmit,
 }: CbtQuestionPageProps) {
-  const question = questions[currentIndex];
-  if (!question) return null;
   const scrollerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     scrollerRef.current?.scrollTo({ top: 0 });
   }, [currentIndex]);
+
+  const question = questions[currentIndex];
+  if (!question) return null;
 
   const isUh = mode === 'UH';
   const showFiveMinWarning =

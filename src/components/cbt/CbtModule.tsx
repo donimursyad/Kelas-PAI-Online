@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CBT_CONFIG } from '../../config/cbtConfig';
 import type { OptionLetter } from '../../data/cbtQuestionBank';
 import { auth } from '../../lib/firebase';
@@ -888,22 +888,6 @@ export function CbtModule({
     setConfirmOpen(false);
   };
 
-  // Kotak ujian dibuat setinggi sisa layar dari posisinya sampai bawah jendela
-  const examBoxRef = useRef<HTMLDivElement>(null);
-  const [examHeight, setExamHeight] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    if (stage !== 'EXAM') return;
-    const recalc = () => {
-      const el = examBoxRef.current;
-      if (!el) return;
-      const top = el.getBoundingClientRect().top;
-      setExamHeight(Math.max(440, Math.round(window.innerHeight - top - 12)));
-    };
-    recalc();
-    window.addEventListener('resize', recalc);
-    return () => window.removeEventListener('resize', recalc);
-  }, [stage]);
-
   // Saat ujian, halaman tidak ikut bergulir: hanya area soal yang bergulir
   useEffect(() => {
     if (stage !== 'EXAM') return;
@@ -928,13 +912,16 @@ export function CbtModule({
     );
   }
 
+  // Saat ujian, kotak ujian menutupi layar penuh (fixed). Judul dan bar bawah
+  // selalu terlihat di HP maupun laptop, tidak tergantung posisi gulir halaman.
+  const isExam = stage === 'EXAM';
   return (
     <div
-      ref={examBoxRef}
-      style={stage === 'EXAM' && examHeight ? { height: examHeight } : undefined}
-      className={`rounded-xl border border-slate-200 bg-[#f8f9fb] ${
-        stage === 'EXAM' ? 'flex min-h-[460px] flex-col overflow-hidden' : 'min-h-[70vh]'
-      }`}
+      className={
+        isExam
+          ? 'fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#f8f9fb] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
+          : 'min-h-[70vh] rounded-xl border border-slate-200 bg-[#f8f9fb]'
+      }
     >
       <div className="shrink-0">
       <CbtHeader
