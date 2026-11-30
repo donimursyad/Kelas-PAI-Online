@@ -1656,6 +1656,18 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
         rawPayload[meta.pkField] = rawPayload[meta.pkField] || docId;
       }
 
+      // Waktu pengumpulan tugas dan waktu pesan siswa dicatat dengan jam server, bukan jam perangkat siswa.
+      // Hanya untuk pemanggil siswa, sehingga pemulihan backup oleh guru tetap memakai waktu aslinya.
+      if (!isTeacher) {
+        const nowIsoServer = new Date().toISOString();
+        if (colName === 'submissions' && 'submittedAtIso' in payload) {
+          rawPayload.submittedAtIso = nowIsoServer;
+        }
+        if (colName === 'chatMessages' && mode !== 'update') {
+          rawPayload.createdAtIso = nowIsoServer;
+        }
+      }
+
       // Preserve createdAtIso/updatedAtIso only on tables that actually define them; otherwise pickTableValues ignores them.
       const cleanValues = pickTableValues(meta.table, rawPayload);
       if (mode === 'update') {
@@ -2313,7 +2325,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
         body: String(notif.body || '').trim().slice(0, 500),
         senderName: String(notif.senderName || '').trim().slice(0, 120),
         gradeLevel: requestedScope === 'GRADE' ? notif.gradeLevel : null,
-        createdAtIso: String(notif.createdAtIso || new Date().toISOString()),
+        createdAtIso: new Date().toISOString(), // waktu dari jam server, bukan jam perangkat
       });
       await db
         .insert(schema.notifications)

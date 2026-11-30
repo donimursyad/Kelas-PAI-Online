@@ -4127,6 +4127,44 @@ export function AssessmentsModule({
                     Buka Ulang Ujian (Kendala Teknis)
                   </button>
                 )}
+                {inspectAss.type === 'UH' && attempt && (() => {
+                  const soal = data.uhQuestions
+                    .filter((q) => q.assessmentId === inspectAss.assessmentId && q.packetType === 'UTAMA')
+                    .sort((a, b) => a.orderIndex - b.orderIndex);
+                  const jawaban = attempt.draftAnswers || {};
+                  const kunciOf = (qid: string) =>
+                    data.uhAnswerKeys.find((k) => k.questionId === qid)?.correctOption || '';
+                  const benar = soal.filter((q) => Boolean(kunciOf(q.questionId)) && jawaban[q.questionId] === kunciOf(q.questionId)).length;
+                  return (
+                    <details className="w-full rounded-xl border border-[#14274e]/15 bg-white p-3 text-[11px] text-[#14274e]">
+                      <summary className="cursor-pointer font-extrabold">
+                        Detail pengerjaan · {benar} dari {soal.length} benar
+                      </summary>
+                      <div className="mt-2 space-y-1">
+                        <p>Mulai: {formatWibDateTime(attempt.startedAtIso)}</p>
+                        <p>Batas kumpul: {formatWibDateTime(attempt.mustSubmitByIso)}</p>
+                        <p>
+                          Dikumpulkan:{' '}
+                          {attempt.submittedAtIso ? formatWibDateTime(attempt.submittedAtIso) : 'belum dikumpulkan'}
+                        </p>
+                        <ol className="mt-2 list-decimal space-y-1 pl-5">
+                          {soal.map((q) => {
+                            const kunci = kunciOf(q.questionId) || '-';
+                            const ans = jawaban[q.questionId];
+                            const ragu = attempt.flaggedQuestionIds?.includes(q.questionId);
+                            return (
+                              <li key={q.questionId}>
+                                {ans ? `Jawab ${ans}` : 'Tidak dijawab'} · kunci {kunci} ·{' '}
+                                {ans && ans === kunci ? 'benar' : 'salah/kosong'}
+                                {ragu ? ' · ditandai ragu' : ''}
+                              </li>
+                            );
+                          })}
+                        </ol>
+                      </div>
+                    </details>
+                  );
+                })()}
               </div>
             );
           };

@@ -29,6 +29,7 @@ import {
   type CbtRenderedQuestion,
   type CbtResultSummary,
 } from './types';
+import { getClockSkewMs, getServerNowMs, syncServerClock } from '../../lib/serverClock';
 
 interface CbtModuleProps {
   session: ActiveSession;
@@ -331,7 +332,7 @@ export function CbtModule({
     const tick = () => {
       const diffSec = Math.max(
         0,
-        Math.floor((new Date(activeAttempt.mustSubmitByIso).getTime() - Date.now()) / 1000)
+        Math.floor((new Date(activeAttempt.mustSubmitByIso).getTime() - getServerNowMs()) / 1000)
       );
       setRemainingSeconds(diffSec);
 
@@ -395,6 +396,26 @@ export function CbtModule({
           return;
         }
 
+        // Jam server menentukan tenggat. Percobaan baru tidak bisa dibuat setelah tenggat.
+        await syncServerClock();
+        const dueMs = card.deadline?.dueAtIso ? Date.parse(card.deadline.dueAtIso) : NaN;
+        const sudahBerjalan = ownUhAttempts.some(
+          (at) =>
+            at.assessmentId === card.assessment.assessmentId &&
+            at.attemptKind === card.attemptKind &&
+            at.status === 'BERJALAN'
+        );
+        if (!sudahBerjalan && !Number.isNaN(dueMs) && getServerNowMs() > dueMs) {
+          onNotify('error', 'Tenggat sudah lewat. Ujian ini tidak bisa dimulai lagi.');
+          return;
+        }
+        if (Math.abs(getClockSkewMs()) > 120000) {
+          onNotify(
+            'info',
+            'Jam perangkat Anda berbeda cukup jauh dari jam server. Waktu ujian mengikuti jam server.'
+          );
+        }
+
         let resolvedAttempt: UhAttemptRecord | null = null;
         let scopeKey = `latihan_${card.assessment.assessmentId}_${student.studentId}`;
 
@@ -405,7 +426,8 @@ export function CbtModule({
               at.attemptKind === card.attemptKind &&
               at.status === 'BERJALAN'
           );
-          const nowMs = Date.now();
+          const nowMs = getServerNowMs();
+          const batasTenggatMs = Number.isNaN(dueMs) ? Infinity : dueMs;
           resolvedAttempt =
             existingRunning || {
               attemptId: `att_${card.assessment.assessmentId}_${student.studentId}_${card.attemptKind}_${nowMs}`,
@@ -419,7 +441,10 @@ export function CbtModule({
               status: 'BERJALAN',
               startedAtIso: new Date(nowMs).toISOString(),
               mustSubmitByIso: new Date(
-                nowMs + (card.durationMinutes || CBT_CONFIG.defaultUhDurationMinutes) * 60 * 1000
+                Math.min(
+                  nowMs + (card.durationMinutes || CBT_CONFIG.defaultUhDurationMinutes) * 60 * 1000,
+                  batasTenggatMs
+                )
               ).toISOString(),
             };
 

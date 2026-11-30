@@ -4052,6 +4052,15 @@ export function createExpressAppSync(): express.Express {
     }
   });
 
+  // Jam server untuk sinkronisasi waktu ujian (dipakai klien menghitung selisih jam)
+  app.get('/api/app/server-time', (_req: Request, res: Response) => {
+    res.json({
+      status: 'ok',
+      data: { nowIso: new Date().toISOString() },
+      trace_id: crypto.randomUUID(),
+    });
+  });
+
   app.post('/api/uh/submit-attempt', async (req: Request, res: Response) => {
     const {
       requestId,

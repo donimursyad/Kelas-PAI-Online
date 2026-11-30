@@ -1,6 +1,7 @@
 import React from 'react';
 import { BookOpenCheck, Clock, FileCheck2, PlayCircle, RotateCcw } from 'lucide-react';
 import { formatWibDateTime } from '../../lib/gradingEngine';
+import { getServerNowMs } from '../../lib/serverClock';
 import type { CbtExamCardItem, CbtExamStatus } from './types';
 
 interface CbtExamListPageProps {
@@ -43,6 +44,9 @@ export function CbtExamListPage({
 
   const renderCard = (item: CbtExamCardItem) => {
     const statusInfo = getStatusPresentation(item.status);
+  const dueMs = item.deadline?.dueAtIso ? Date.parse(item.deadline.dueAtIso) : NaN;
+  const tenggatLewat =
+    !Number.isNaN(dueMs) && getServerNowMs() > dueMs && item.status !== 'SEDANG_DIKERJAKAN';
     const isPractice = item.mode === 'LATIHAN';
     const hasQuestions = item.questionCount > 0;
     const canStartUh =
@@ -149,12 +153,21 @@ export function CbtExamListPage({
             ) : item.status === 'SELESAI' ? (
               <span>Ulangan Harian telah diselesaikan dan terekam di server.</span>
             ) : (
-              <span>Dikerjakan 1 kali · Pembahasan disembunyikan selama ujian berlangsung.</span>
+              <span>Dikerjakan 1 kali.</span>
             )}
           </div>
 
           <div className="shrink-0">
-            {canStartPractice && (
+            {canStartPractice && tenggatLewat && (
+              <button
+                type="button"
+                disabled
+                className="flex min-h-[42px] w-full items-center justify-center rounded-lg bg-slate-300 px-4 text-xs font-extrabold text-slate-600"
+              >
+                Tenggat Lewat
+              </button>
+            )}
+            {canStartPractice && !tenggatLewat && (
               <button
                 type="button"
                 onClick={() => onSelectExam(item)}
@@ -179,7 +192,16 @@ export function CbtExamListPage({
               </button>
             )}
 
-            {canStartUh && (
+            {canStartUh && tenggatLewat && (
+              <button
+                type="button"
+                disabled
+                className="flex min-h-[42px] w-full items-center justify-center rounded-lg bg-slate-300 px-4 text-xs font-extrabold text-slate-600"
+              >
+                Tenggat Lewat
+              </button>
+            )}
+            {canStartUh && !tenggatLewat && (
               <button
                 type="button"
                 onClick={() => onSelectExam(item)}
