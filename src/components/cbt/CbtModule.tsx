@@ -249,7 +249,17 @@ export function CbtModule({
       } else if (
         relevantAttempt?.status === 'TERKIRIM' ||
         relevantAttempt?.status === 'OTOMATIS_TERKIRIM' ||
-        (attemptKind === 'UTAMA' && Boolean(sc))
+        (attemptKind === 'UTAMA' &&
+          Boolean(sc) &&
+          !(
+            !mainAttempt &&
+            ownUhAttempts.some(
+              (at) =>
+                at.assessmentId === ass.assessmentId &&
+                at.attemptKind === 'UTAMA' &&
+                at.status === 'DIBATALKAN_GURU'
+            )
+          ))
       ) {
         status = 'SELESAI';
       }
