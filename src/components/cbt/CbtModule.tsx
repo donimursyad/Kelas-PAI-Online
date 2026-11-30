@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CBT_CONFIG } from '../../config/cbtConfig';
 import type { OptionLetter } from '../../data/cbtQuestionBank';
 import { auth } from '../../lib/firebase';
@@ -902,12 +902,32 @@ export function CbtModule({
     );
   }
 
+  // Kotak ujian dibuat setinggi sisa layar dari posisinya sampai bawah jendela
+  const examBoxRef = useRef<HTMLDivElement>(null);
+  const [examHeight, setExamHeight] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (stage !== 'EXAM') return;
+    const recalc = () => {
+      const el = examBoxRef.current;
+      if (!el) return;
+      const top = el.getBoundingClientRect().top;
+      setExamHeight(Math.max(440, Math.round(window.innerHeight - top - 12)));
+    };
+    recalc();
+    window.addEventListener('resize', recalc);
+    window.addEventListener('scroll', recalc, { passive: true });
+    return () => {
+      window.removeEventListener('resize', recalc);
+      window.removeEventListener('scroll', recalc);
+    };
+  }, [stage]);
+
   return (
     <div
+      ref={examBoxRef}
+      style={stage === 'EXAM' && examHeight ? { height: examHeight } : undefined}
       className={`rounded-xl border border-slate-200 bg-[#f8f9fb] ${
-        stage === 'EXAM'
-          ? 'flex h-[calc(100dvh-10rem)] min-h-[460px] flex-col overflow-hidden'
-          : 'min-h-[70vh]'
+        stage === 'EXAM' ? 'flex min-h-[460px] flex-col overflow-hidden' : 'min-h-[70vh]'
       }`}
     >
       <div className="shrink-0">
