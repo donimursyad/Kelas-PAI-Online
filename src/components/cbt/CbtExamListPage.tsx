@@ -43,12 +43,15 @@ export function CbtExamListPage({
   const uhItems = items.filter((it) => it.mode === 'UH');
 
   const renderCard = (item: CbtExamCardItem) => {
-    const statusInfo = getStatusPresentation(item.status);
   const dueMs = item.deadline?.dueAtIso ? Date.parse(item.deadline.dueAtIso) : NaN;
   const tenggatLewat =
     !Number.isNaN(dueMs) &&
     getServerNowMs() > dueMs &&
     (item.mode === 'LATIHAN' || item.status !== 'SEDANG_DIKERJAKAN');
+  const statusInfo =
+    tenggatLewat && item.mode === 'LATIHAN' && item.status === 'SEDANG_DIKERJAKAN'
+      ? { label: 'Tenggat Lewat', classes: 'border-red-300 bg-red-50 text-red-800' }
+      : getStatusPresentation(item.status);
     const isPractice = item.mode === 'LATIHAN';
     const hasQuestions = item.questionCount > 0;
     const canStartUh =

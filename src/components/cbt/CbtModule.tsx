@@ -888,20 +888,6 @@ export function CbtModule({
     setConfirmOpen(false);
   };
 
-  if (stage === 'LIST') {
-    return (
-      <CbtExamListPage
-        items={examCards}
-        kkm={kkm}
-        isReadOnlyArchive={isReadOnlyArchive}
-        onSelectExam={(card) => {
-          setSelectedCard(card);
-          setStage('INSTRUCTIONS');
-        }}
-      />
-    );
-  }
-
   // Kotak ujian dibuat setinggi sisa layar dari posisinya sampai bawah jendela
   const examBoxRef = useRef<HTMLDivElement>(null);
   const [examHeight, setExamHeight] = useState<number | null>(null);
@@ -921,6 +907,20 @@ export function CbtModule({
       window.removeEventListener('scroll', recalc);
     };
   }, [stage]);
+
+  if (stage === 'LIST') {
+    return (
+      <CbtExamListPage
+        items={examCards}
+        kkm={kkm}
+        isReadOnlyArchive={isReadOnlyArchive}
+        onSelectExam={(card) => {
+          setSelectedCard(card);
+          setStage('INSTRUCTIONS');
+        }}
+      />
+    );
+  }
 
   return (
     <div
