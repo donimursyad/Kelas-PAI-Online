@@ -25,6 +25,7 @@ import {
 import {
   downloadAuthenticatedUrl,
   openProtectedFile,
+  fetchProtectedFileBlobUrl,
   uploadFileToBackendOrDrive,
 } from '../lib/driveUploadClient';
 import type {
@@ -4033,6 +4034,8 @@ export function AssessmentsModule({
                     {sub.fileId && (
                       <button
                         type="button"
+                        onPointerEnter={() => void fetchProtectedFileBlobUrl(sub.fileId!)}
+                        onTouchStart={() => void fetchProtectedFileBlobUrl(sub.fileId!)}
                         onClick={async () => {
                           const ok = await openProtectedFile(sub.fileId!, sub.fileName);
                           if (!ok) {
