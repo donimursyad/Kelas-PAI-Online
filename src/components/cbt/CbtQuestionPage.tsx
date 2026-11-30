@@ -88,7 +88,7 @@ export function CbtQuestionPage({
     <div
       id="cbt-soal-atas"
       ref={scrollerRef}
-      className="mx-auto min-h-0 w-full max-w-3xl flex-1 scroll-mt-4 space-y-4 overflow-y-auto px-3.5 py-5 sm:px-6 sm:py-6"
+      className="mx-auto min-h-0 w-full max-w-3xl flex-1 scroll-mt-4 space-y-4 overflow-y-auto px-3.5 py-5 sm:px-6 sm:py-6 lg:grid lg:max-w-5xl lg:grid-cols-[minmax(0,1fr)_280px] lg:items-start lg:gap-5 lg:space-y-0"
     >
       {showFiveMinWarning && (
         <div
@@ -102,6 +102,18 @@ export function CbtQuestionPage({
           </span>
         </div>
       )}
+
+      <div className="lg:col-start-2 lg:row-start-1 lg:sticky lg:top-4">
+        <CbtQuestionNavPanel
+          questions={questions}
+          currentIndex={currentIndex}
+          answers={answers}
+          flaggedIds={flaggedIds}
+          isOpen={navPanelOpen}
+          onToggleOpen={onToggleNavPanel}
+          onJumpToIndex={onJumpToIndex}
+        />
+      </div>
 
       {/* Kartu 1 Soal per Layar */}
       <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
@@ -215,16 +227,17 @@ export function CbtQuestionPage({
     </div>
     <div className="shrink-0 border-t border-slate-200 bg-white px-3.5 py-3 sm:px-6">
       <div className="mx-auto max-w-3xl">
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="grid grid-cols-3 gap-2 sm:flex sm:items-center">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={isFirst || submittingBusy}
               onClick={onPrev}
-              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-xs font-bold text-[#14274e] transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+              aria-label="Soal sebelumnya"
+              title="Soal sebelumnya"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-slate-300 bg-white px-3 text-[#14274e] transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <ChevronLeft className="h-4 w-4" />
-              <span>Sebelumnya</span>
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
             </button>
 
             <button
@@ -232,37 +245,30 @@ export function CbtQuestionPage({
               disabled={submittingBusy}
               onClick={() => onToggleFlag(question.questionId)}
               aria-pressed={isFlagged}
-              className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border px-4 text-xs font-extrabold transition-colors ${
+              aria-label={isFlagged ? 'Batal tandai ragu-ragu' : 'Tandai ragu-ragu'}
+              title={isFlagged ? 'Batal tandai ragu-ragu' : 'Tandai ragu-ragu'}
+              className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border px-3 transition-colors ${
                 isFlagged
                   ? 'border-amber-500 bg-amber-400 text-slate-950 hover:bg-amber-300'
                   : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
               }`}
             >
-              <Flag className="h-3.5 w-3.5" />
-              <span>Ragu-ragu</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleNavPanel}
-              aria-expanded={navPanelOpen}
-              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-xs font-bold text-[#14274e] transition-colors hover:bg-slate-50"
-            >
-              <span>Daftar Soal</span>
+              <Flag className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-2 sm:flex sm:items-center">
+          <div className="flex items-center gap-2">
             {!isLast ? (
               <>
                 <button
                   type="button"
                   disabled={submittingBusy}
                   onClick={onNext}
-                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-[#14274e] px-5 text-xs font-extrabold text-white transition-colors hover:bg-[#1d3668]"
+                  aria-label="Soal berikutnya"
+                  title="Soal berikutnya"
+                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg bg-[#14274e] px-3 text-white transition-colors hover:bg-[#1d3668]"
                 >
-                  <span>Berikutnya</span>
-                  <ChevronRight className="h-4 w-4" />
+                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
@@ -289,15 +295,6 @@ export function CbtQuestionPage({
         </div>
       </div>
     </div>
-    <CbtQuestionNavPanel
-      questions={questions}
-      currentIndex={currentIndex}
-      answers={answers}
-      flaggedIds={flaggedIds}
-      isOpen={navPanelOpen}
-      onToggleOpen={onToggleNavPanel}
-      onJumpToIndex={onJumpToIndex}
-    />
     </>
   );
 }

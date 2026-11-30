@@ -125,7 +125,9 @@ export function CbtModule({
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answersByQId, setAnswersByQId] = useState<Record<string, OptionLetter>>({});
   const [flaggedIds, setFlaggedIds] = useState<string[]>([]);
-  const [navPanelOpen, setNavPanelOpen] = useState(false);
+  const [navPanelOpen, setNavPanelOpen] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches
+  );
   const [draftSeed, setDraftSeed] = useState('');
 
   const [startingBusy, setStartingBusy] = useState(false);

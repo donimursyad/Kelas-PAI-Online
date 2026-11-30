@@ -6983,11 +6983,11 @@ export function SettingsDriveBackupModule({
                     <>
                       Google Drive aktif pada akun{' '}
                       <strong className="text-[#14274e]">
-                        {sysStatus.driveAccountEmail || 'Google pilihan Anda'}
+                        {sysStatus?.driveAccountEmail || 'Google pilihan Anda'}
                       </strong>{' '}
                       — 5 folder terstruktur siap dipakai.{' '}
                       <span className="text-[#14274e]/65">
-                        ({sysStatus.driveAuthMode === 'REFRESH_TOKEN'
+                        ({sysStatus?.driveAuthMode === 'REFRESH_TOKEN'
                           ? 'Koneksi permanen aktif'
                           : 'Sesi pop-up aktif ~1 jam; otomatis cadangkan ke Neon Object Storage bila sesi habis'}
                         )
