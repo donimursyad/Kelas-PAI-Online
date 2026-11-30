@@ -11,6 +11,8 @@ interface CbtQuestionNavPanelProps {
   isOpen: boolean;
   onToggleOpen: () => void;
   onJumpToIndex: (index: number) => void;
+  /** mobile: kartu judul di atas soal (tetap, tidak ikut digulir) + pop-up; desktop: kartu di kolom samping laptop */
+  variant?: 'mobile' | 'desktop';
 }
 
 export function CbtQuestionNavPanel({
@@ -21,6 +23,7 @@ export function CbtQuestionNavPanel({
   isOpen,
   onToggleOpen,
   onJumpToIndex,
+  variant = 'desktop',
 }: CbtQuestionNavPanelProps) {
   const flaggedSet = new Set(flaggedIds);
   const answeredCount = questions.filter((q) => Boolean(answers[q.questionId])).length;
@@ -56,8 +59,8 @@ export function CbtQuestionNavPanel({
     </div>
   );
 
-  const renderTiles = (closeOnPick: boolean) => (
-    <div className="grid grid-cols-7 gap-2 sm:grid-cols-10">
+  const renderTiles = (closeOnPick: boolean, gridClass: string) => (
+    <div className={gridClass}>
       {questions.map((q, idx) => {
         const isFlagged = flaggedSet.has(q.questionId);
         const isAnswered = Boolean(answers[q.questionId]);
@@ -83,7 +86,7 @@ export function CbtQuestionNavPanel({
             }}
             aria-label={`Soal nomor ${idx + 1}: ${statusText}${isCurrent ? ' (sedang dibuka)' : ''}`}
             aria-current={isCurrent ? 'step' : undefined}
-            className={`flex h-10 items-center justify-center rounded-lg border text-xs font-extrabold tabular-nums transition-all active:scale-95 ${tileClasses} ${
+            className={`flex aspect-square min-h-0 items-center justify-center rounded-lg border text-xs font-extrabold tabular-nums transition-all active:scale-95 ${tileClasses} ${
               isCurrent ? 'ring-2 ring-[#14274e] ring-offset-2' : ''
             }`}
           >
@@ -118,18 +121,18 @@ export function CbtQuestionNavPanel({
           </span>
         </button>
 
-        {isOpen && (
-          <div className="hidden border-t border-slate-200 px-4 py-3.5 lg:block">
+        {isOpen && variant === 'desktop' && (
+          <div className="border-t border-slate-200 px-4 py-3.5">
             {legend}
-            {renderTiles(false)}
+            {renderTiles(false, 'grid grid-cols-5 gap-2 sm:grid-cols-8 lg:grid-cols-6')}
           </div>
         )}
       </section>
 
       {/* Pop-up khusus HP */}
-      {isOpen && (
+      {isOpen && variant === 'mobile' && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#14274e]/40 p-4 lg:hidden"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#14274e]/40 p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget) onToggleOpen();
           }}
@@ -156,7 +159,7 @@ export function CbtQuestionNavPanel({
               </button>
             </div>
             {legend}
-            {renderTiles(true)}
+            {renderTiles(true, 'grid grid-cols-7 gap-2 sm:grid-cols-10')}
           </section>
         </div>
       )}

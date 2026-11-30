@@ -85,6 +85,21 @@ export function CbtQuestionPage({
 
   return (
     <>
+    {/* Kartu Panel Nomor Soal di HP: tetap di atas, tidak ikut digulir (sama seperti kartu judul) */}
+    <div className="shrink-0 px-3.5 pt-3 sm:px-6 lg:hidden">
+      <div className="mx-auto max-w-3xl">
+        <CbtQuestionNavPanel
+          variant="mobile"
+          questions={questions}
+          currentIndex={currentIndex}
+          answers={answers}
+          flaggedIds={flaggedIds}
+          isOpen={navPanelOpen}
+          onToggleOpen={onToggleNavPanel}
+          onJumpToIndex={onJumpToIndex}
+        />
+      </div>
+    </div>
     <div
       id="cbt-soal-atas"
       ref={scrollerRef}
@@ -103,8 +118,9 @@ export function CbtQuestionPage({
         </div>
       )}
 
-      <div className="lg:col-start-2 lg:row-start-1 lg:sticky lg:top-4">
+      <div className="hidden lg:col-start-2 lg:row-start-1 lg:sticky lg:top-4 lg:block">
         <CbtQuestionNavPanel
+          variant="desktop"
           questions={questions}
           currentIndex={currentIndex}
           answers={answers}
@@ -226,7 +242,7 @@ export function CbtQuestionPage({
       </article>
     </div>
     <div className="shrink-0 border-t border-slate-200 bg-white px-3.5 py-3 sm:px-6">
-      <div className="mx-auto max-w-3xl">
+      <div className="mx-auto max-w-3xl lg:grid lg:max-w-5xl lg:grid-cols-[minmax(0,1fr)_280px] lg:gap-5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <button
@@ -235,9 +251,10 @@ export function CbtQuestionPage({
               onClick={onPrev}
               aria-label="Soal sebelumnya"
               title="Soal sebelumnya"
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-slate-300 bg-white px-3 text-[#14274e] transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-[#14274e] transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 lg:px-4"
             >
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden lg:inline">Sebelumnya</span>
             </button>
 
             <button
@@ -247,13 +264,14 @@ export function CbtQuestionPage({
               aria-pressed={isFlagged}
               aria-label={isFlagged ? 'Batal tandai ragu-ragu' : 'Tandai ragu-ragu'}
               title={isFlagged ? 'Batal tandai ragu-ragu' : 'Tandai ragu-ragu'}
-              className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border px-3 transition-colors ${
+              className={`flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-extrabold transition-colors lg:px-4 ${
                 isFlagged
                   ? 'border-amber-500 bg-amber-400 text-slate-950 hover:bg-amber-300'
                   : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
               }`}
             >
               <Flag className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden lg:inline">Ragu-ragu</span>
             </button>
           </div>
 
@@ -266,17 +284,18 @@ export function CbtQuestionPage({
                   onClick={onNext}
                   aria-label="Soal berikutnya"
                   title="Soal berikutnya"
-                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg bg-[#14274e] px-3 text-white transition-colors hover:bg-[#1d3668]"
+                  className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-lg bg-[#14274e] px-3 text-xs font-extrabold text-white transition-colors hover:bg-[#1d3668] lg:px-5"
                 >
+                  <span className="hidden lg:inline">Berikutnya</span>
                   <ChevronRight className="h-4 w-4" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   disabled={submittingBusy}
                   onClick={onRequestSubmit}
-                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-emerald-600 bg-white px-4 text-xs font-extrabold text-[#059669] transition-colors hover:bg-emerald-50"
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-emerald-600 bg-white px-3 text-xs font-extrabold text-[#059669] transition-colors hover:bg-emerald-50 lg:px-4"
                 >
-                  <Send className="h-3.5 w-3.5" />
+                  <Send className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Kumpulkan</span>
                 </button>
               </>
@@ -285,9 +304,9 @@ export function CbtQuestionPage({
                 type="button"
                 disabled={submittingBusy}
                 onClick={onRequestSubmit}
-                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-[#059669] px-6 text-xs font-extrabold text-white transition-colors hover:bg-[#047857] disabled:opacity-50"
+                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-[#059669] px-4 text-xs font-extrabold text-white transition-colors hover:bg-[#047857] disabled:opacity-50 lg:px-6"
               >
-                <Send className="h-3.5 w-3.5" />
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{submittingBusy ? 'Mengumpulkan...' : 'Selesai & Kumpulkan'}</span>
               </button>
             )}
