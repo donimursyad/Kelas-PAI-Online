@@ -25,7 +25,6 @@ import {
 import {
   downloadAuthenticatedUrl,
   openProtectedFile,
-  fetchProtectedFileBlobUrl,
   uploadFileToBackendOrDrive,
 } from '../lib/driveUploadClient';
 import type {
@@ -4034,8 +4033,6 @@ export function AssessmentsModule({
                     {sub.fileId && (
                       <button
                         type="button"
-                        onPointerEnter={() => void fetchProtectedFileBlobUrl(sub.fileId!)}
-                        onTouchStart={() => void fetchProtectedFileBlobUrl(sub.fileId!)}
                         onClick={async () => {
                           const ok = await openProtectedFile(sub.fileId!, sub.fileName);
                           if (!ok) {
@@ -4246,6 +4243,13 @@ export function AssessmentsModule({
                           {existingScore.penaltyAppliedPercent > 0
                             ? ` (Mentah ${existingScore.rawScore}, Pot. ${existingScore.penaltyAppliedPercent}%)`
                             : ''}
+                        </span>
+                      )}
+                      {inspectAss.type === 'UH' && attempt && attempt.correctCount !== undefined && (
+                        <span className="rounded-lg bg-[#14274e]/8 px-2 py-0.5 text-[11px] font-semibold text-[#14274e] tabular-nums">
+                          Diagnosa: benar {attempt.correctCount} dari {attempt.scoreDenominator ?? '-'} soal 
+                          (dijawab {attempt.answeredCount ?? '-'}, soal dikirim {attempt.submittedQuestionCount ?? '-'}, 
+                          soal resmi {attempt.officialQuestionCount ?? '-'}), nilai sistem {attempt.computedScore ?? '-'}
                         </span>
                       )}
                       {inspectAss.type === 'TUGAS' && sub && !existingScore && (

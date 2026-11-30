@@ -4399,6 +4399,12 @@ export function createExpressAppSync(): express.Express {
                     submittedAtIso,
                     computedScore,
                     submitRequestId: requestId || '',
+                    submittedAnswers: answers as Record<string, string>,
+                    correctCount,
+                    answeredCount,
+                    scoreDenominator,
+                    officialQuestionCount: officialRows.length,
+                    submittedQuestionCount: questionIds.length,
                     updatedAt: new Date(),
                   })
                   .where(eq(schema.uhAttempts.attemptId, String(attemptId)));
@@ -4417,6 +4423,12 @@ export function createExpressAppSync(): express.Express {
                       submittedAtIso,
                       computedScore,
                       submitRequestId: requestId || '',
+                      submittedAnswers: answers as Record<string, string>,
+                      correctCount,
+                      answeredCount,
+                      scoreDenominator,
+                      officialQuestionCount: officialRows.length,
+                      submittedQuestionCount: questionIds.length,
                       updatedAt: new Date(),
                     })
                     .where(eq(schema.uhAttempts.attemptId, String(attemptId)));

@@ -133,6 +133,24 @@ export async function ensureCbtSchemaInitialized(): Promise<void> {
         await db.execute(sql`
           ALTER TABLE uh_attempts ADD COLUMN IF NOT EXISTS flagged_question_ids jsonb
         `);
+        await db.execute(sql`
+          ALTER TABLE uh_attempts ADD COLUMN IF NOT EXISTS submitted_answers jsonb
+        `);
+        await db.execute(sql`
+          ALTER TABLE uh_attempts ADD COLUMN IF NOT EXISTS correct_count integer
+        `);
+        await db.execute(sql`
+          ALTER TABLE uh_attempts ADD COLUMN IF NOT EXISTS answered_count integer
+        `);
+        await db.execute(sql`
+          ALTER TABLE uh_attempts ADD COLUMN IF NOT EXISTS score_denominator integer
+        `);
+        await db.execute(sql`
+          ALTER TABLE uh_attempts ADD COLUMN IF NOT EXISTS official_question_count integer
+        `);
+        await db.execute(sql`
+          ALTER TABLE uh_attempts ADD COLUMN IF NOT EXISTS submitted_question_count integer
+        `);
         cbtSchemaInitialized = true;
         cbtSchemaFailedAtMs = 0;
       } catch (err) {

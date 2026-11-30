@@ -353,6 +353,12 @@ export interface UhAttemptRecord {
   submitRequestId?: string;
   draftAnswers?: Record<string, string>;
   flaggedQuestionIds?: string[];
+  submittedAnswers?: Record<string, string>;
+  correctCount?: number;
+  answeredCount?: number;
+  scoreDenominator?: number;
+  officialQuestionCount?: number;
+  submittedQuestionCount?: number;
 }
 
 export interface QuestionBankRecord {
