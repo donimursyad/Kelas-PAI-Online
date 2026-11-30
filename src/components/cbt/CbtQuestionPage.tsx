@@ -106,7 +106,7 @@ export function CbtQuestionPage({
       <div
         id="cbt-soal-atas"
         ref={scrollerRef}
-        className="scroll-mt-4 min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto py-5 sm:py-6"
+        className="scroll-mt-4 min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto overscroll-contain py-5 sm:py-6"
       >
         {showFiveMinWarning && (
           <div
@@ -232,7 +232,7 @@ export function CbtQuestionPage({
         </article>
       </div>
 
-      <aside className="hidden min-h-0 w-[280px] shrink-0 overflow-y-auto py-5 sm:py-6 lg:block">
+      <aside className="hidden min-h-0 w-[280px] shrink-0 overflow-y-auto overscroll-contain py-5 sm:py-6 lg:block">
         <CbtQuestionNavPanel
           variant="desktop"
           questions={questions}
@@ -258,7 +258,7 @@ export function CbtQuestionPage({
             title="Soal sebelumnya"
             className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-[#14274e] transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="hidden lg:inline">Sebelumnya</span>
           </button>
 
@@ -275,7 +275,7 @@ export function CbtQuestionPage({
                 : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
             }`}
           >
-            <Flag className="h-4 w-4" aria-hidden="true" />
+            <Flag className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="hidden lg:inline">Ragu-ragu</span>
           </button>
 
@@ -288,7 +288,7 @@ export function CbtQuestionPage({
             className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-[#14274e] text-xs font-extrabold text-white transition-colors hover:bg-[#1d3668] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <span className="hidden lg:inline">Berikutnya</span>
-            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
 
           {!isLast ? (
@@ -298,7 +298,7 @@ export function CbtQuestionPage({
               onClick={onRequestSubmit}
               className="col-span-3 flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-emerald-600 bg-white text-xs font-extrabold text-[#059669] transition-colors hover:bg-emerald-50 lg:col-span-1"
             >
-              <Send className="h-4 w-4" aria-hidden="true" />
+              <Send className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Kumpulkan</span>
             </button>
           ) : (
@@ -308,7 +308,7 @@ export function CbtQuestionPage({
               onClick={onRequestSubmit}
               className="col-span-3 flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-[#059669] text-xs font-extrabold text-white transition-colors hover:bg-[#047857] disabled:opacity-50 lg:col-span-1"
             >
-              <Send className="h-4 w-4" aria-hidden="true" />
+              <Send className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{submittingBusy ? 'Mengumpulkan...' : 'Selesai & Kumpulkan'}</span>
             </button>
           )}

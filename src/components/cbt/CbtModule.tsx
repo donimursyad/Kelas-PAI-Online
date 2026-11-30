@@ -901,10 +901,16 @@ export function CbtModule({
     };
     recalc();
     window.addEventListener('resize', recalc);
-    window.addEventListener('scroll', recalc, { passive: true });
+    return () => window.removeEventListener('resize', recalc);
+  }, [stage]);
+
+  // Saat ujian, halaman tidak ikut bergulir: hanya area soal yang bergulir
+  useEffect(() => {
+    if (stage !== 'EXAM') return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     return () => {
-      window.removeEventListener('resize', recalc);
-      window.removeEventListener('scroll', recalc);
+      document.body.style.overflow = prev;
     };
   }, [stage]);
 
