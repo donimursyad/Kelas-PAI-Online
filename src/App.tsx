@@ -3798,6 +3798,9 @@ export default function App() {
           };
         });
 
+        // Notifikasi langsung tampil; penyimpanan ke server berjalan di latar.
+        notify('success', 'Nilai berhasil disimpan.');
+        try {
         if (session && !session.isSimulation) {
           // Simpan nilai beberapa sekaligus (8 per kelompok) agar tidak menunggu satu per satu
       for (let i = 0; i < scoresBatch.length; i += 8) {
@@ -3889,7 +3892,9 @@ export default function App() {
           workspace.activeSemesterId,
           `Memperbarui ${scoresBatch.length} komponen nilai siswa.`
         );
-        notify('success', 'Nilai berhasil disimpan.');
+        } catch {
+          notify('error', 'Nilai belum tersimpan ke server. Silakan simpan ulang.');
+        }
       },
 
       onSaveReportAdjustment: async (
