@@ -3762,6 +3762,10 @@ export default function App() {
         }));
         if (session && !session.isSimulation) {
           await upsertFirestoreDoc('uhAttempts', attemptId, { ...cancelled });
+          if (target.attemptKind === 'UTAMA') {
+            // Nilai lama ikut dihapus agar dasbor siswa kembali menampilkan ulangan yang bisa dikerjakan.
+            await removeFirestoreDoc('assessmentScores', `${target.assessmentId}_${target.studentId}`);
+          }
           if (target.studentUid) {
             void emitRealtimeSyncSignal({
               teacherUid: session.teacherOwnerUid,
