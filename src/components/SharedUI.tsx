@@ -1352,7 +1352,7 @@ export function ToastHost({
 }) {
   return (
     <div
-      className="pointer-events-none fixed top-[max(0.65rem,env(safe-area-inset-top))] right-3 left-3 z-[45] mx-auto flex max-w-md flex-col gap-2 sm:right-5 sm:left-auto sm:mx-0 sm:w-[390px]"
+      className="pointer-events-none fixed top-[max(0.65rem,env(safe-area-inset-top))] right-3 left-3 z-[60] mx-auto flex max-w-md flex-col gap-2 sm:right-5 sm:left-auto sm:mx-0 sm:w-[390px]"
       aria-live="polite"
     >
       <AnimatePresence initial={false}>
@@ -1589,7 +1589,7 @@ export function OfflineIndicator() {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-[76px] left-3.5 z-40 flex items-center gap-2 rounded-full border border-[#c8b78a]/50 bg-[#14274e]/95 px-3.5 py-1.5 text-[11px] font-bold text-[#f4efdf] shadow-[0_8px_20px_rgba(20,39,78,0.22)] lg:bottom-5 lg:left-5"
+      className="fixed bottom-[76px] left-3.5 z-[55] flex items-center gap-2 rounded-full border border-[#c8b78a]/50 bg-[#14274e]/95 px-3.5 py-1.5 text-[11px] font-bold text-[#f4efdf] shadow-[0_8px_20px_rgba(20,39,78,0.22)] lg:bottom-5 lg:left-5"
     >
       <span className="h-2 w-2 animate-pulse rounded-full bg-[#ffb4a8]" aria-hidden="true" />
       <span>Mode Offline — Data tersimpan ditampilkan</span>
