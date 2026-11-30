@@ -25,6 +25,7 @@ import {
 import {
   downloadAuthenticatedUrl,
   openProtectedFile,
+  fetchProtectedFileBlobUrl,
   uploadFileToBackendOrDrive,
 } from '../lib/driveUploadClient';
 import type {
@@ -4033,6 +4034,8 @@ export function AssessmentsModule({
                     {sub.fileId && (
                       <button
                         type="button"
+                        onPointerEnter={() => void fetchProtectedFileBlobUrl(sub.fileId!)}
+                        onTouchStart={() => void fetchProtectedFileBlobUrl(sub.fileId!)}
                         onClick={async () => {
                           const ok = await openProtectedFile(sub.fileId!, sub.fileName);
                           if (!ok) {
@@ -4149,7 +4152,7 @@ export function AssessmentsModule({
                   const soal = data.uhQuestions
                     .filter((q) => q.assessmentId === inspectAss.assessmentId && q.packetType === 'UTAMA')
                     .sort((a, b) => a.orderIndex - b.orderIndex);
-                  const jawaban = attempt.draftAnswers || {};
+                  const jawaban = attempt.submittedAnswers || attempt.draftAnswers || {};
                   const kunciOf = (qid: string) =>
                     data.uhAnswerKeys.find((k) => k.questionId === qid)?.correctOption || '';
                   const benar = soal.filter((q) => Boolean(kunciOf(q.questionId)) && jawaban[q.questionId] === kunciOf(q.questionId)).length;

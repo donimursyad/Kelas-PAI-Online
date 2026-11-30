@@ -4746,6 +4746,7 @@ export default function App() {
           deadlines={workspace.deadlines}
           taskGroups={activeStudentGroups}
           uhQuestions={workspace.uhQuestions}
+          uhAnswerKeys={session?.isSimulation ? workspace.uhAnswerKeys : []}
           ownSubmissions={workspace.submissions.filter(
             (sb) =>
               sb.studentId === activeStudentRecord.studentId ||

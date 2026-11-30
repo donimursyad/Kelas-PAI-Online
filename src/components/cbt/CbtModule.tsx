@@ -44,6 +44,7 @@ interface CbtModuleProps {
   uhQuestions: UhQuestionRecord[];
   ownScores: AssessmentScoreRecord[];
   ownUhAttempts: UhAttemptRecord[];
+  uhAnswerKeys?: import('../../types/domain').UhAnswerKeyRecord[];
   ownPracticeAttempts: PracticeAttemptRecord[];
   onRecordUhAttempt: (
     attempt: UhAttemptRecord,
@@ -111,6 +112,7 @@ export function CbtModule({
   uhQuestions,
   ownScores,
   ownUhAttempts,
+  uhAnswerKeys,
   ownPracticeAttempts,
   onRecordUhAttempt,
   onRecordPracticeAttempt,
@@ -119,6 +121,8 @@ export function CbtModule({
 }: CbtModuleProps) {
   const [stage, setStage] = useState<CbtPageStage>('LIST');
   const [selectedCard, setSelectedCard] = useState<CbtExamCardItem | null>(null);
+  // Pratinjau Owner: hasil per soal ulangan yang sudah selesai (tidak pernah tampil untuk siswa)
+  const [ownerReviewCard, setOwnerReviewCard] = useState<CbtExamCardItem | null>(null);
 
   const [activeAttempt, setActiveAttempt] = useState<UhAttemptRecord | null>(null);
   const [renderedQuestions, setRenderedQuestions] = useState<CbtRenderedQuestion[]>([]);
@@ -908,6 +912,98 @@ export function CbtModule({
     };
   }, [stage]);
 
+  if (ownerReviewCard && session.isSimulation) {
+    const reviewKind = ownerReviewCard.attemptKind === 'REMEDIAL' ? 'REMEDIAL' : 'UTAMA';
+    const reviewAttempt = ownUhAttempts.find(
+      (at) =>
+        at.assessmentId === ownerReviewCard.assessment.assessmentId &&
+        at.attemptKind === reviewKind &&
+        at.status !== 'DIBATALKAN_GURU'
+    );
+    const keyList = uhAnswerKeys ?? [];
+    const reviewQuestions = uhQuestions
+      .filter(
+        (q) =>
+          q.assessmentId === ownerReviewCard.assessment.assessmentId && q.packetType === reviewKind
+      )
+      .sort((a, b) => a.orderIndex - b.orderIndex);
+    const reviewAnswers: Record<string, string> =
+      reviewAttempt?.submittedAnswers ?? reviewAttempt?.draftAnswers ?? {};
+    const rows = reviewQuestions.map((q, idx) => {
+      const jawab = String(reviewAnswers[q.questionId] || '').toUpperCase();
+      const kunci = keyList.find((k) => k.questionId === q.questionId)?.correctOption ?? '';
+      const hasil = !kunci
+        ? 'kunci tidak ada'
+        : !jawab
+          ? 'kosong'
+          : jawab === kunci
+            ? 'benar'
+            : 'salah';
+      return { no: idx + 1, jawab, kunci, hasil };
+    });
+    const benar = rows.filter((r) => r.hasil === 'benar').length;
+    const salah = rows.filter((r) => r.hasil === 'salah').length;
+    const kosong = rows.filter((r) => r.hasil === 'kosong').length;
+
+    return (
+      <div className="rounded-xl border border-slate-200 bg-[#f8f9fb] p-4 text-[#14274e]">
+        <div className="mb-3 flex items-start justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-wide text-[#14274e]/60">
+              Pratinjau Owner · tidak terlihat oleh siswa
+            </p>
+            <h3 className="text-base font-extrabold">{ownerReviewCard.assessment.title}</h3>
+          </div>
+          <button
+            type="button"
+            onClick={() => setOwnerReviewCard(null)}
+            className="min-h-[38px] shrink-0 rounded-full border border-[#14274e]/25 px-3 font-bold"
+          >
+            Kembali
+          </button>
+        </div>
+        {!reviewAttempt ? (
+          <p className="text-sm">Belum ada catatan pengerjaan untuk ulangan ini.</p>
+        ) : (
+          <>
+            <p className="text-sm font-bold">
+              Benar {benar} · Salah {salah} · Kosong {kosong} dari {rows.length} soal · Nilai
+              tersimpan {reviewAttempt.computedScore ?? '-'}
+            </p>
+            <p className="mb-3 text-[11px] text-[#14274e]/70">
+              {reviewAttempt.submittedAnswers
+                ? 'Sumber: jawaban yang dikumpulkan'
+                : 'Sumber: catatan sementara (ulangan sebelum pembaruan, mungkin tidak lengkap)'}
+            </p>
+            <ol className="space-y-1 text-sm">
+              {rows.map((r) => (
+                <li
+                  key={r.no}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-lg bg-white px-2 py-1"
+                >
+                  <span className="w-8 font-bold">{r.no}.</span>
+                  <span>Jawab: {r.jawab || '-'}</span>
+                  <span>Kunci: {r.kunci || '-'}</span>
+                  <span
+                    className={
+                      r.hasil === 'benar'
+                        ? 'font-bold text-emerald-700'
+                        : r.hasil === 'salah'
+                          ? 'font-bold text-red-700'
+                          : 'text-slate-500'
+                    }
+                  >
+                    {r.hasil}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </>
+        )}
+      </div>
+    );
+  }
+
   if (stage === 'LIST') {
     return (
       <CbtExamListPage
@@ -915,6 +1011,10 @@ export function CbtModule({
         kkm={kkm}
         isReadOnlyArchive={isReadOnlyArchive}
         onSelectExam={(card) => {
+          if (session.isSimulation && card.mode === 'UH' && card.status === 'SELESAI') {
+            setOwnerReviewCard(card);
+            return;
+          }
           setSelectedCard(card);
           setStage('INSTRUCTIONS');
         }}

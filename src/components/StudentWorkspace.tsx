@@ -103,7 +103,8 @@ interface StudentWorkspaceProps {
   assessments: AssessmentRecord[];
   deadlines: ClassDeadlineRecord[];
   taskGroups?: TaskGroupRecord[];
-  uhQuestions: UhQuestionRecord[]; // Strictly NO uhAnswerKeys passed here (BR-23)!
+  uhQuestions: UhQuestionRecord[]; // Kunci hanya terisi saat pratinjau Owner (simulasi)
+  uhAnswerKeys?: import('../types/domain').UhAnswerKeyRecord[];
   ownSubmissions: SubmissionRecord[];
   ownScores: AssessmentScoreRecord[];
   ownUhAttempts: UhAttemptRecord[];
@@ -170,6 +171,7 @@ export function StudentWorkspace({
   deadlines,
   taskGroups = [],
   uhQuestions,
+  uhAnswerKeys,
   ownSubmissions,
   ownScores,
   ownUhAttempts,
@@ -1707,6 +1709,7 @@ export function StudentWorkspace({
               assessments={assessments}
               deadlines={deadlines}
               uhQuestions={uhQuestions}
+              uhAnswerKeys={uhAnswerKeys ?? []}
               ownScores={semesterScores}
               ownUhAttempts={ownUhAttempts}
               ownPracticeAttempts={ownPracticeAttempts}
