@@ -1010,6 +1010,7 @@ export function CbtModule({
         items={examCards}
         kkm={kkm}
         isReadOnlyArchive={isReadOnlyArchive}
+        onReviewFinished={session.isSimulation ? (card) => setOwnerReviewCard(card) : undefined}
         onSelectExam={(card) => {
           if (session.isSimulation && card.mode === 'UH' && card.status === 'SELESAI') {
             setOwnerReviewCard(card);

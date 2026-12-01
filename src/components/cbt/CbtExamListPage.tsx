@@ -9,6 +9,8 @@ interface CbtExamListPageProps {
   kkm: number;
   isReadOnlyArchive: boolean;
   onSelectExam: (item: CbtExamCardItem) => void;
+  // Hanya diisi saat pratinjau Owner: membuka hasil per soal ulangan yang sudah selesai
+  onReviewFinished?: (item: CbtExamCardItem) => void;
 }
 
 function getStatusPresentation(status: CbtExamStatus): {
@@ -38,6 +40,7 @@ export function CbtExamListPage({
   kkm,
   isReadOnlyArchive,
   onSelectExam,
+  onReviewFinished,
 }: CbtExamListPageProps) {
   const practiceItems = items.filter((it) => it.mode === 'LATIHAN');
   const uhItems = items.filter((it) => it.mode === 'UH');
@@ -218,6 +221,15 @@ export function CbtExamListPage({
                   : item.eligibleRemedial
                     ? 'Kerjakan Remedial UH'
                     : 'Mulai Ulangan Harian'}
+              </button>
+            )}
+            {onReviewFinished && !isPractice && item.status === 'SELESAI' && (
+              <button
+                type="button"
+                onClick={() => onReviewFinished(item)}
+                className="mt-2 flex min-h-[42px] w-full items-center justify-center rounded-lg border border-[#14274e]/30 bg-white px-4 text-xs font-extrabold text-[#14274e] sm:w-auto"
+              >
+                Lihat Hasil per Soal (Owner)
               </button>
             )}
           </div>
