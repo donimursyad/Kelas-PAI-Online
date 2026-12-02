@@ -250,6 +250,8 @@ export interface ClassDeadlineRecord {
   openAtIso?: string;
   dueAtIso: string;
   scoresPublished: boolean;
+  // Diisi saat guru memperpanjang tenggat setelah lewat: siswa yang belum pernah ikut menjadi ulangan susulan
+  susulanSejakIso?: string;
 }
 
 export interface SubmissionRecord {

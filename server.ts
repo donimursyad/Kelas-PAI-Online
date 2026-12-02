@@ -4062,6 +4062,8 @@ export function createExpressAppSync(): express.Express {
   });
 
   app.post('/api/uh/submit-attempt', async (req: Request, res: Response) => {
+    // Pastikan kolom diagnosa uh_attempts sudah ada sebelum menyimpan hasil ulangan
+    await ensureCbtSchemaInitialized();
     const {
       requestId,
       assessmentId,

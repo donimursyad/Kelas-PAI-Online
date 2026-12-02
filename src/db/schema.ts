@@ -355,6 +355,7 @@ export const classDeadlines = pgTable(
     teacherUid: text('teacher_uid').notNull(),
     openAtIso: text('open_at_iso'),
     dueAtIso: text('due_at_iso').notNull(),
+    susulanSejakIso: text('susulan_sejak_iso'),
     scoresPublished: boolean('scores_published').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),

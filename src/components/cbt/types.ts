@@ -61,6 +61,7 @@ export interface CbtExamCardItem {
   scoreRecord?: AssessmentScoreRecord;
   practiceRecord?: PracticeAttemptRecord;
   eligibleRemedial?: boolean;
+  isSusulan?: boolean;
 }
 
 const OPTION_LETTERS: OptionLetter[] = ['A', 'B', 'C', 'D', 'E'];

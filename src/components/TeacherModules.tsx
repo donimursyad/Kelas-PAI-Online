@@ -4139,15 +4139,36 @@ export function AssessmentsModule({
                   </>
                 )}
 
-                {inspectAss.type === 'UH' && attempt && (
-                  <button
-                    type="button"
-                    onClick={() => handlers.onReopenUhAttempt(attempt.attemptId)}
-                    className="min-h-[38px] rounded-full border border-[#14274e] bg-[#ffb4a8]/45 px-3.5 font-bold text-[#14274e]"
-                  >
-                    Buka Ulang Ujian (Kendala Teknis)
-                  </button>
-                )}
+                {inspectAss.type === 'UH' && attempt && (() => {
+                  const soalUtama = data.uhQuestions.filter(
+                    (q) => q.assessmentId === inspectAss.assessmentId && q.packetType === 'UTAMA'
+                  ).length;
+                  const jawabanKirim = attempt.submittedAnswers;
+                  const terjawab = jawabanKirim
+                    ? Object.values(jawabanKirim).filter(Boolean).length
+                    : 0;
+                  // Aturan: hanya ulangan utama yang belum dijawab lengkap yang boleh dibuka ulang
+                  const bolehBuka =
+                    attempt.attemptKind !== 'REMEDIAL' &&
+                    (attempt.status === 'BERJALAN' ||
+                      (Boolean(jawabanKirim) && soalUtama > 0 && terjawab < soalUtama));
+                  return (
+                    <button
+                      type="button"
+                      disabled={!bolehBuka}
+                      onClick={() => handlers.onReopenUhAttempt(attempt.attemptId)}
+                      className={`min-h-[38px] rounded-full border px-3.5 font-bold ${
+                        !bolehBuka
+                          ? 'cursor-not-allowed border-slate-300 bg-slate-100 text-slate-400'
+                          : 'border-[#14274e] bg-[#ffb4a8]/45 text-[#14274e]'
+                      }`}
+                    >
+                      {bolehBuka
+                        ? 'Buka Ulang Ujian (Kendala Teknis)'
+                        : 'Tidak Bisa Dibuka Ulang (sudah dijawab lengkap)'}
+                    </button>
+                  );
+                })()}
                 {inspectAss.type === 'UH' && attempt && (() => {
                   const soal = data.uhQuestions
                     .filter((q) => q.assessmentId === inspectAss.assessmentId && q.packetType === 'UTAMA')
@@ -4702,7 +4723,8 @@ export function GradesModule({
   // Score Editor Modal
   const [scoreModalStudentId, setScoreModalStudentId] = useState<string | null>(null);
   const [selectedAssessmentId, setSelectedAssessmentId] = useState('');
-  const [rawScoreInput, setRawScoreInput] = useState('85');
+  // Kosong jika belum ada nilai, agar tidak terisi angka 85 secara otomatis
+  const [rawScoreInput, setRawScoreInput] = useState('');
   const [remedialScoreInput, setRemedialScoreInput] = useState('');
   const [commentInput, setCommentInput] = useState('');
 
@@ -4804,7 +4826,7 @@ export function GradesModule({
     const existing = data.scores.find(
       (s) => s.assessmentId === firstAss && s.studentId === studentId
     );
-    setRawScoreInput(String(existing?.rawScore ?? 85));
+    setRawScoreInput(existing?.rawScore !== undefined ? String(existing.rawScore) : '');
     setRemedialScoreInput(
       existing?.remedialScore !== undefined ? String(existing.remedialScore) : ''
     );
@@ -5402,7 +5424,7 @@ export function GradesModule({
                 const ex = data.scores.find(
                   (s) => s.assessmentId === val && s.studentId === scoreModalStudentId
                 );
-                setRawScoreInput(String(ex?.rawScore ?? 85));
+                setRawScoreInput(ex?.rawScore !== undefined ? String(ex.rawScore) : '');
                 setRemedialScoreInput(
                   ex?.remedialScore !== undefined ? String(ex.remedialScore) : ''
                 );

@@ -2,6 +2,7 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import crypto from 'node:crypto';
 import { and, eq, gt, inArray, or, sql } from 'drizzle-orm';
+import { computeUhEffectiveScore } from '../lib/gradingEngine';
 import {
   db,
   hasNeonDatabaseUrl,
@@ -74,6 +75,153 @@ let cbtSchemaFailedAtMs = 0;
 let cbtSchemaInitPromise: Promise<void> | null = null;
 const CBT_SCHEMA_RETRY_COOLDOWN_MS = 30_000;
 
+// KKM dan aturan publikasi nilai, sama seperti jalur kumpul biasa
+async function getKkmAndPublishFlag(
+  assessmentId: string,
+  classId: string
+): Promise<{ kkm: number; published: boolean }> {
+  const [kelas] = await db
+    .select()
+    .from(schema.classes)
+    .where(eq(schema.classes.classId, classId))
+    .limit(1);
+  const [pengaturan] = await db
+    .select()
+    .from(schema.systemSettings)
+    .where(eq(schema.systemSettings.settingKey, 'grading'))
+    .limit(1);
+  const grade = kelas?.gradeLevel ?? 'XI';
+  let kkm = 75;
+  if (pengaturan) {
+    kkm =
+      grade === 'X'
+        ? Number(pengaturan.kkmX ?? 75)
+        : grade === 'XI'
+          ? Number(pengaturan.kkmXI ?? 76)
+          : Number(pengaturan.kkmXII ?? 77);
+  }
+  const [dl] = await db
+    .select()
+    .from(schema.classDeadlines)
+    .where(
+      and(
+        eq(schema.classDeadlines.assessmentId, assessmentId),
+        eq(schema.classDeadlines.classId, classId)
+      )
+    )
+    .limit(1);
+  return { kkm, published: dl ? Boolean(dl.scoresPublished) : true };
+}
+
+// Upaya (ulangan utama atau remedial) yang melewati batas kumpul tanpa dikumpulkan siswa
+// dinilai otomatis dari jawaban tersimpan. Upaya tanpa jawaban sama sekali dibatalkan.
+export async function finalizeExpiredAttempts(): Promise<void> {
+  const nowMs = Date.now();
+  const berjalan = await db
+    .select()
+    .from(schema.uhAttempts)
+    .where(eq(schema.uhAttempts.status, 'BERJALAN'));
+  const kedaluwarsa = berjalan.filter((r) => new Date(r.mustSubmitByIso).getTime() < nowMs);
+  for (const attempt of kedaluwarsa) {
+    const paket = attempt.attemptKind === 'REMEDIAL' ? 'REMEDIAL' : 'UTAMA';
+    const jawaban = (attempt.draftAnswers ?? {}) as Record<string, string>;
+    const soal = await db
+      .select({ questionId: schema.uhQuestions.questionId })
+      .from(schema.uhQuestions)
+      .where(
+        and(
+          eq(schema.uhQuestions.assessmentId, attempt.assessmentId),
+          eq(schema.uhQuestions.packetType, paket)
+        )
+      );
+    const terjawab = soal.filter((q) => Boolean(jawaban[q.questionId])).length;
+    if (terjawab === 0) {
+      await db
+        .update(schema.uhAttempts)
+        .set({ status: 'DIBATALKAN_GURU', updatedAt: new Date() })
+        .where(eq(schema.uhAttempts.attemptId, attempt.attemptId));
+      continue;
+    }
+    const kunci = await db
+      .select()
+      .from(schema.uhAnswerKeys)
+      .where(eq(schema.uhAnswerKeys.assessmentId, attempt.assessmentId));
+    const kunciMap = new Map(kunci.map((k) => [k.questionId, (k.correctOption || '').toUpperCase()]));
+    const benar = soal.filter((q) => {
+      const j = String(jawaban[q.questionId] || '').toUpperCase();
+      return Boolean(j) && j === kunciMap.get(q.questionId);
+    }).length;
+    const total = soal.length;
+    const nilai = total > 0 ? Math.round((benar / total) * 10000) / 100 : 0;
+    const { kkm, published } = await getKkmAndPublishFlag(attempt.assessmentId, attempt.classId);
+
+    await db
+      .update(schema.uhAttempts)
+      .set({
+        status: 'OTOMATIS_TERKIRIM',
+        submittedAtIso: attempt.mustSubmitByIso,
+        submittedAnswers: jawaban,
+        correctCount: benar,
+        answeredCount: terjawab,
+        scoreDenominator: total,
+        officialQuestionCount: total,
+        submittedQuestionCount: total,
+        computedScore: nilai,
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.uhAttempts.attemptId, attempt.attemptId));
+
+    const scoreId = `${attempt.assessmentId}_${attempt.studentId}`;
+    if (paket === 'UTAMA') {
+      await db
+        .insert(schema.assessmentScores)
+        .values({
+          scoreId,
+          assessmentId: attempt.assessmentId,
+          assessmentType: 'UH',
+          semesterId: attempt.semesterId,
+          classId: attempt.classId,
+          studentId: attempt.studentId,
+          studentUid: attempt.studentUid,
+          teacherUid: attempt.teacherUid,
+          rawScore: nilai,
+          penaltyAppliedPercent: 0,
+          originalScore: nilai,
+          effectiveScore: nilai,
+          isPublishedToStudent: published,
+          teacherComment: 'Dinilai otomatis: batas kumpul lewat tanpa dikumpulkan.',
+        })
+        .onConflictDoUpdate({
+          target: schema.assessmentScores.scoreId,
+          set: {
+            rawScore: nilai,
+            originalScore: nilai,
+            effectiveScore: nilai,
+            isPublishedToStudent: published,
+            updatedAt: new Date(),
+          },
+        });
+    } else {
+      const [skor] = await db
+        .select()
+        .from(schema.assessmentScores)
+        .where(eq(schema.assessmentScores.scoreId, scoreId))
+        .limit(1);
+      if (skor) {
+        const efektif = computeUhEffectiveScore(
+          Number(skor.originalScore ?? skor.rawScore ?? 0),
+          nilai,
+          kkm
+        );
+        await db
+          .update(schema.assessmentScores)
+          .set({ remedialScore: nilai, effectiveScore: efektif, updatedAt: new Date() })
+          .where(eq(schema.assessmentScores.scoreId, scoreId));
+      }
+    }
+  }
+}
+
 export async function ensureCbtSchemaInitialized(): Promise<void> {
   if (cbtSchemaInitialized) return;
   if (!hasReachableSqlSocket()) return;
@@ -129,6 +277,9 @@ export async function ensureCbtSchemaInitialized(): Promise<void> {
         `);
         await db.execute(sql`
           ALTER TABLE uh_attempts ADD COLUMN IF NOT EXISTS draft_answers jsonb
+        `);
+        await db.execute(sql`
+          ALTER TABLE class_deadlines ADD COLUMN IF NOT EXISTS susulan_sejak_iso text
         `);
         await db.execute(sql`
           ALTER TABLE uh_attempts ADD COLUMN IF NOT EXISTS flagged_question_ids jsonb
@@ -962,6 +1113,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       const includeSecondary = req.query.includeSecondary === '1' || req.query.includeSecondary === 'true';
 
       await ensureCbtSchemaInitialized();
+      await finalizeExpiredAttempts();
       const [
         settingsRows,
         academicYearsRows,
@@ -1210,6 +1362,7 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       const teacherUid = String(student.teacherUid || '');
       const studentId = String(student.studentId || '');
 
+      await finalizeExpiredAttempts();
       const [
         shared,
         enrollmentsRows,
@@ -1613,6 +1766,115 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       const isTeacher = await deps.isAuthorizedTeacher(caller);
       const pkCol = meta.table[meta.pkField];
       let resolvedStudent: typeof schema.students.$inferSelect | null = null;
+
+      // Aturan ulangan (ditegakkan di server):
+      // 1. Siswa yang sudah pernah mengerjakan ulangan utama tidak boleh memulai ulang.
+      // 2. Ulangan utama yang sudah ada upaya tidak bisa dibuka ulang oleh guru.
+      // 3. Remedial hanya boleh dimulai setelah ada upaya ulangan utama.
+      if (colName === 'uhAttempts') {
+        const incomingKind = String(payload.attemptKind ?? 'UTAMA');
+        const incomingStatus = String(payload.status ?? '');
+        const incomingAssessment = String(payload.assessmentId ?? '');
+        const incomingStudent = String(payload.studentId ?? '');
+        if (incomingAssessment && incomingStudent) {
+          const riwayat = await db
+            .select()
+            .from(schema.uhAttempts)
+            .where(
+              and(
+                eq(schema.uhAttempts.assessmentId, incomingAssessment),
+                eq(schema.uhAttempts.studentId, incomingStudent)
+              )
+            );
+          const upayaUtama = riwayat.filter(
+            (r) =>
+              r.attemptKind === 'UTAMA' &&
+              (r.status === 'TERKIRIM' ||
+                r.status === 'OTOMATIS_TERKIRIM' ||
+                r.status === 'BERJALAN')
+          );
+          const sudahAdaUpaya = upayaUtama.length > 0;
+          const isBaru = !riwayat.some((r) => r.attemptId === docId);
+
+          if (incomingKind === 'UTAMA' && incomingStatus === 'DIBATALKAN_GURU') {
+            const current = riwayat.find((r) => r.attemptId === docId);
+            // Percobaan yang masih berjalan (belum dikumpulkan) boleh dibuka ulang untuk kendala teknis
+            if (current && current.status !== 'BERJALAN') {
+              const soalUtama = await db
+                .select({ questionId: schema.uhQuestions.questionId })
+                .from(schema.uhQuestions)
+                .where(
+                  and(
+                    eq(schema.uhQuestions.assessmentId, incomingAssessment),
+                    eq(schema.uhQuestions.packetType, 'UTAMA')
+                  )
+                );
+              const jawabanKirim = current.submittedAnswers as Record<string, string> | null;
+              const terjawab = jawabanKirim
+                ? Object.values(jawabanKirim).filter((v) => Boolean(v)).length
+                : 0;
+              // Tidak dibuka ulang jika sudah dijawab lengkap, atau jika data jawaban tidak lengkap (aman)
+              const sudahLengkap =
+                !jawabanKirim || (soalUtama.length > 0 && terjawab >= soalUtama.length);
+              if (sudahLengkap) {
+                sendError(
+                  res,
+                  409,
+                  'ERR_RULE_REOPEN',
+                  'Ulangan yang sudah dijawab lengkap tidak bisa dibuka ulang. Siswa yang belum tuntas akan mendapat remedial.'
+                );
+                return;
+              }
+            }
+          }
+          if (incomingKind === 'UTAMA' && isBaru && sudahAdaUpaya) {
+            sendError(
+              res,
+              409,
+              'ERR_RULE_RETAKE',
+              'Siswa sudah pernah mengerjakan ulangan ini, sehingga tidak bisa memulai ulang.'
+            );
+            return;
+          }
+          if (incomingKind === 'REMEDIAL' && isBaru) {
+            const adaUtamaSelesai = riwayat.some(
+              (r) =>
+                r.attemptKind === 'UTAMA' &&
+                (r.status === 'TERKIRIM' || r.status === 'OTOMATIS_TERKIRIM')
+            );
+            if (!adaUtamaSelesai) {
+              sendError(
+                res,
+                409,
+                'ERR_RULE_REMEDIAL',
+                'Remedial hanya tersedia setelah siswa mengerjakan ulangan utama.'
+              );
+              return;
+            }
+            const [skorUtama] = await db
+              .select()
+              .from(schema.assessmentScores)
+              .where(eq(schema.assessmentScores.scoreId, `${incomingAssessment}_${incomingStudent}`))
+              .limit(1);
+            const { kkm: kkmRemedial } = await getKkmAndPublishFlag(
+              incomingAssessment,
+              String(payload.classId ?? '')
+            );
+            const nilaiUtama = skorUtama
+              ? Number(skorUtama.originalScore ?? skorUtama.rawScore ?? 0)
+              : null;
+            if (nilaiUtama === null || nilaiUtama >= kkmRemedial) {
+              sendError(
+                res,
+                409,
+                'ERR_RULE_REMEDIAL',
+                'Remedial hanya untuk siswa yang nilai ulangan utamanya di bawah KKM.'
+              );
+              return;
+            }
+          }
+        }
+      }
 
       if (!isTeacher) {
         const allowedSet =

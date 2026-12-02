@@ -3343,7 +3343,14 @@ export default function App() {
         notify('success', 'Bahan ajar berhasil disimpan.');
       },
 
-      onSaveAssessment: async (assessment: AssessmentRecord, deadlines: ClassDeadlineRecord[]) => {
+      onSaveAssessment: async (assessment: AssessmentRecord, rawDeadlines: ClassDeadlineRecord[]) => {
+        const nowMarkIso = new Date().toISOString();
+        const deadlines = rawDeadlines.map((d) => {
+          const lama = workspace.deadlines.find((x) => x.deadlineId === d.deadlineId);
+          const lewatSebelumnya = lama ? new Date(lama.dueAtIso).getTime() < Date.now() : false;
+          const sekarangBerlaku = new Date(d.dueAtIso).getTime() > Date.now();
+          return lewatSebelumnya && sekarangBerlaku ? { ...d, susulanSejakIso: nowMarkIso } : d;
+        });
         setWorkspace((prev) => {
           const exists = prev.assessments.some(
             (a) => a.assessmentId === assessment.assessmentId
@@ -3751,21 +3758,28 @@ export default function App() {
       onReopenUhAttempt: async (attemptId: string) => {
         const target = workspace.uhAttempts.find((a) => a.attemptId === attemptId);
         if (!target) return;
+        // Hanya ulangan utama yang belum dijawab lengkap yang boleh dibuka ulang
+        if (target.attemptKind !== 'REMEDIAL' && target.status !== 'BERJALAN') {
+          const soalUtama = workspace.uhQuestions.filter(
+            (q) => q.assessmentId === target.assessmentId && q.packetType === 'UTAMA'
+          ).length;
+          const jawabanKirim = target.submittedAnswers;
+          const terjawab = jawabanKirim ? Object.values(jawabanKirim).filter(Boolean).length : 0;
+          const sudahLengkap = !jawabanKirim || (soalUtama > 0 && terjawab >= soalUtama);
+          if (sudahLengkap) {
+            notify('error', 'Ulangan yang sudah dijawab lengkap tidak bisa dibuka ulang.');
+            return;
+          }
+        }
         const cancelled: UhAttemptRecord = { ...target, status: 'DIBATALKAN_GURU' };
         setWorkspace((prev) => ({
           ...prev,
           uhAttempts: prev.uhAttempts.map((a) => (a.attemptId === attemptId ? cancelled : a)),
-          scores: prev.scores.filter(
-            (sc) =>
-              !(sc.assessmentId === target.assessmentId && sc.studentId === target.studentId)
-          ),
         }));
         if (session && !session.isSimulation) {
+          // Nilai lama TIDAK dihapus: tetap tersimpan sampai siswa mengerjakan ulang.
+          // Dasbor siswa sudah menganggap ulangan terbuka selama percobaan dibatalkan.
           await upsertFirestoreDoc('uhAttempts', attemptId, { ...cancelled });
-          if (target.attemptKind === 'UTAMA') {
-            // Nilai lama ikut dihapus agar dasbor siswa kembali menampilkan ulangan yang bisa dikerjakan.
-            await removeFirestoreDoc('assessmentScores', `${target.assessmentId}_${target.studentId}`);
-          }
           if (target.studentUid) {
             void emitRealtimeSyncSignal({
               teacherUid: session.teacherOwnerUid,

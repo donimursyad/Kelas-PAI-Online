@@ -51,8 +51,9 @@ export function CbtExamListPage({
     !Number.isNaN(dueMs) &&
     getServerNowMs() > dueMs &&
     (item.mode === 'LATIHAN' || item.status !== 'SEDANG_DIKERJAKAN');
-  const statusInfo =
-    tenggatLewat && item.mode === 'LATIHAN' && item.status === 'SEDANG_DIKERJAKAN'
+  const statusInfo = item.isSusulan
+    ? { label: 'Ulangan Susulan', classes: 'border-amber-300 bg-amber-50 text-amber-800' }
+    : tenggatLewat && item.mode === 'LATIHAN' && item.status === 'SEDANG_DIKERJAKAN'
       ? { label: 'Tenggat Lewat', classes: 'border-red-300 bg-red-50 text-red-800' }
       : getStatusPresentation(item.status);
     const isPractice = item.mode === 'LATIHAN';

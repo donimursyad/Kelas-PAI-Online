@@ -148,6 +148,58 @@ export function CbtModule({
   const autoSubmitTriggeredRef = useRef(false);
   const latestFinishExamRef = useRef<(autoSubmitted?: boolean) => Promise<void>>(async () => {});
   const lastRemoteDraftSyncMsRef = useRef<number>(0);
+  // Draf terakhir yang belum sempat dikirim ke server (dikirim setelah 20 detik, saat tab ditutup, atau saat selesai)
+  const pendingRemoteDraftRef = useRef<{
+    attemptId: string;
+    answers: Record<string, string>;
+    flagged: string[];
+  } | null>(null);
+  const remoteDraftTimerRef = useRef<number | null>(null);
+
+  const remoteDraftInFlightRef = useRef(false);
+  // Setiap jawaban dikirim ke server saat dijawab. Pengiriman dilakukan berurutan agar
+  // draf terbaru selalu yang tersimpan. Jika gagal (misalnya koneksi putus), dicoba ulang.
+  const flushRemoteDraft = useCallback(async () => {
+    if (remoteDraftInFlightRef.current) return;
+    remoteDraftInFlightRef.current = true;
+    try {
+      while (pendingRemoteDraftRef.current) {
+        const pending = pendingRemoteDraftRef.current;
+        pendingRemoteDraftRef.current = null;
+        try {
+          await saveUhAttemptDraftToSql(pending.attemptId, pending.answers, pending.flagged);
+          lastRemoteDraftSyncMsRef.current = Date.now();
+        } catch {
+          // Gagal sementara: simpan kembali dan coba lagi sebentar lagi. Draf lokal tetap aman.
+          if (!pendingRemoteDraftRef.current) pendingRemoteDraftRef.current = pending;
+          break;
+        }
+      }
+    } finally {
+      remoteDraftInFlightRef.current = false;
+    }
+    if (pendingRemoteDraftRef.current && remoteDraftTimerRef.current === null) {
+      remoteDraftTimerRef.current = window.setTimeout(() => {
+        remoteDraftTimerRef.current = null;
+        void flushRemoteDraft();
+      }, 3000);
+    }
+  }, []);
+
+  // Kirim draf terakhir saat tab ditutup, berpindah aplikasi, atau halaman dilepas
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushRemoteDraft();
+    };
+    const onPageHide = () => flushRemoteDraft();
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      flushRemoteDraft();
+    };
+  }, [flushRemoteDraft]);
 
   // Beri tahu layout induk agar menutup bilah samping saat UH Daring sedang berlangsung
   useEffect(() => {
@@ -234,6 +286,8 @@ export function CbtModule({
         (!remAttempt || remAttempt.status === 'BERJALAN');
 
       const attemptKind: 'UTAMA' | 'REMEDIAL' = eligibleRemedial ? 'REMEDIAL' : 'UTAMA';
+      // Ulangan susulan: belum pernah ada upaya dan tenggat diperpanjang setelah lewat
+      const isSusulan = attemptKind === 'UTAMA' && !mainAttempt && Boolean(dl?.susulanSejakIso);
       const relevantAttempt = attemptKind === 'REMEDIAL' ? remAttempt : mainAttempt;
 
       const dedicatedRemedialQs = uhQuestions.filter(
@@ -281,6 +335,7 @@ export function CbtModule({
         activeAttempt: relevantAttempt,
         scoreRecord: sc,
         eligibleRemedial,
+        isSusulan,
       });
     }
 
@@ -323,22 +378,17 @@ export function CbtModule({
         seed: seedVal,
       });
 
-      // Sinkronisasi ringan ke SQL maksimal tiap 20 detik untuk UH Daring aktif (hemat kuota Neon)
-      if (
-        selectedCard?.mode === 'UH' &&
-        activeAttempt &&
-        !session.isSimulation &&
-        Date.now() - lastRemoteDraftSyncMsRef.current > 20_000
-      ) {
-        lastRemoteDraftSyncMsRef.current = Date.now();
-        void saveUhAttemptDraftToSql(activeAttempt.attemptId, nextAnswers, nextFlagged).catch(
-          () => {
-            // Tidak mengganggu pengerjaan; draf lokal tetap aman
-          }
-        );
+      // Sinkronisasi ke SQL untuk UH Daring aktif: setiap jawaban langsung dikirim ke server
+      if (selectedCard?.mode === 'UH' && activeAttempt && !session.isSimulation) {
+        pendingRemoteDraftRef.current = {
+          attemptId: activeAttempt.attemptId,
+          answers: nextAnswers,
+          flagged: nextFlagged,
+        };
+        void flushRemoteDraft();
       }
     },
-    [activeScopeKey, selectedCard, activeAttempt, session.isSimulation]
+    [activeScopeKey, selectedCard, activeAttempt, session.isSimulation, flushRemoteDraft]
   );
 
   // Hitung mundur timer & peringatan 5 menit + pengumpulan otomatis saat habis (Mode UH)
@@ -822,6 +872,11 @@ export function CbtModule({
         }
 
         if (activeScopeKey) clearLocalDraft(activeScopeKey);
+        pendingRemoteDraftRef.current = null;
+        if (remoteDraftTimerRef.current !== null) {
+          window.clearTimeout(remoteDraftTimerRef.current);
+          remoteDraftTimerRef.current = null;
+        }
 
         setResultSummary({
           assessment: selectedCard.assessment,
