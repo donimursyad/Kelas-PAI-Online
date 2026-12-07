@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import * as XLSX from 'xlsx';
 import {
@@ -4739,6 +4739,8 @@ export function GradesModule({
   // PAS Import Modal (BR-32, FT-33)
   const [pasModalOpen, setPasModalOpen] = useState(false);
   const [pasInfo, setPasInfo] = useState('');
+  const [pasFileName, setPasFileName] = useState('');
+  const pasFileInputRef = useRef<HTMLInputElement>(null);
   const [pasPreview, setPasPreview] = useState<
     Array<{ nis: string; studentId: string; fullName: string; pasScore: number }>
   >([]);
@@ -4993,6 +4995,7 @@ export function GradesModule({
   };
 
   const handlePasFileSelect = async (file: File) => {
+    setPasFileName(file.name);
     setPasInfo('');
     setPasPreview([]);
     setPasUnmatched([]);
@@ -5030,7 +5033,6 @@ export function GradesModule({
           continue;
         }
 
-        const kelasSiswa = new Map(kelasSheet.siswa.map((st) => [String(st.nis ?? ''), st]));
         let tanpaNis = 0;
         for (const r of rowsImport) {
           const nisVal = String(pickImportCell(r, ['nis', 'nomorinduk']) ?? '').trim();
@@ -5041,7 +5043,7 @@ export function GradesModule({
           const teksNilai = String(
             pickImportCell(r, ['nilai', 'pas', 'score', 'penilaianakhirsemester']) ?? ''
           ).trim();
-          const stu = kelasSiswa.get(nisVal);
+          const stu = kelasSheet.siswa.find((st) => String(st.nis ?? '') === nisVal);
           if (!stu) {
             unmatchedImport.push(`${namaSheet}: ${nisVal} (bukan siswa kelas ini)`);
             continue;
@@ -5647,14 +5649,26 @@ export function GradesModule({
         </div>
         <div className="mt-3">
           <input
+            ref={pasFileInputRef}
             type="file"
-            accept=".xlsx,.xls,.csv"
+            accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
+            className="sr-only"
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (f) void handlePasFileSelect(f);
+              e.target.value = '';
             }}
-            className="block w-full text-xs text-[#14274e]"
           />
+          <button
+            type="button"
+            onClick={() => pasFileInputRef.current?.click()}
+            className="min-h-[46px] w-full rounded-2xl border border-[#14274e]/20 bg-white px-4 text-xs font-extrabold text-[#14274e] active:scale-[0.98]"
+          >
+            Pilih Berkas Nilai (.xlsx / .csv)
+          </button>
+          <p className="mt-1.5 text-[11px] text-[#14274e]/70">
+            {pasFileName ? `Berkas dipilih: ${pasFileName}` : 'Belum ada berkas dipilih.'}
+          </p>
         </div>
 
         {pasInfo && <p className="mt-2 text-xs text-[#14274e]/80">{pasInfo}</p>}
