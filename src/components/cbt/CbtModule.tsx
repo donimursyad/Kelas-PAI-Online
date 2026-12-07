@@ -395,7 +395,13 @@ export function CbtModule({
           answers: nextAnswers,
           flagged: nextFlagged,
         };
-        void flushRemoteDraft();
+        // Klik beruntun digabung: pengiriman paling cepat tiap 2 detik, draf terbaru yang dikirim
+        if (remoteDraftTimerRef.current === null) {
+          remoteDraftTimerRef.current = window.setTimeout(() => {
+            remoteDraftTimerRef.current = null;
+            void flushRemoteDraft();
+          }, 2000);
+        }
       }
     },
     [activeScopeKey, selectedCard, activeAttempt, session.isSimulation, flushRemoteDraft]

@@ -1317,7 +1317,7 @@ export function subscribeRoomMessages(
 
   return createNeonLiveOrFallbackSubscription<ChatMessageRecord>({
     domains: ['chatMessages', 'chatRooms'],
-    pollIntervalMs: 20_000,
+    pollIntervalMs: 90_000,
     fetchSealedQuery: () =>
       sqlApiJson<SealedLiveQuery<ChatMessageRecord>>('/api/neon-realtime/live/chat-messages', {
         method: 'POST',

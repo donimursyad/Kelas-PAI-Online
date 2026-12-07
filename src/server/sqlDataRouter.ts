@@ -120,8 +120,12 @@ async function getKkmAndPublishFlag(
 
 // Upaya (ulangan utama atau remedial) yang melewati batas kumpul tanpa dikumpulkan siswa
 // dinilai otomatis dari jawaban tersimpan. Upaya tanpa jawaban sama sekali dibatalkan.
+let lastFinalizeScanMs = 0;
 export async function finalizeExpiredAttempts(): Promise<void> {
   const nowMs = Date.now();
+  // Pemindaian dibatasi sekali per 60 detik agar tidak membebani setiap muat ulang data
+  if (nowMs - lastFinalizeScanMs < 60_000) return;
+  lastFinalizeScanMs = nowMs;
   const berjalan = await db
     .select()
     .from(schema.uhAttempts)

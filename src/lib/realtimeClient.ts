@@ -200,8 +200,9 @@ export function connectRealtimeEventStream(params: {
         clearReconnect();
         const waitMs = backoffMs;
         backoffMs = Math.min(30_000, Math.round(backoffMs * 1.8));
+        // Sambung ulang memakai token yang masih berlaku (tanpa meminta token baru ke Firebase)
         reconnectTimer = setTimeout(() => {
-          void openStream(true);
+          void openStream(false);
         }, waitMs);
       };
     } catch {
