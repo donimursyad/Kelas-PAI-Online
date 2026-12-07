@@ -1556,7 +1556,8 @@ export default function App() {
     });
 
     if (session.role === 'OWNER' || session.role === 'GURU') {
-      const unsubRooms = subscribeTeacherChatRooms(session.teacherOwnerUid, setChatRooms);
+      // Fitur chat dinonaktifkan selama ulangan: tidak ada langganan daftar ruang chat
+      const unsubRooms = () => undefined;
       const callerEmailLower = (session.email || '').toLowerCase();
       const isBootstrappedOwner =
         session.role === 'OWNER' && callerEmailLower === 'donimursyad90@gmail.com';
@@ -1764,11 +1765,8 @@ export default function App() {
     }
 
     if (session.role === 'SISWA' && activeStudentRecord) {
-      const unsubRooms = subscribeStudentChatRooms(
-        session.uid,
-        activeStudentRecord.activeClassId,
-        setChatRooms
-      );
+      // Fitur chat dinonaktifkan selama ulangan: tidak ada langganan daftar ruang chat
+      const unsubRooms = () => undefined;
       const unsubDirectNotifs = subscribeStudentDirectNotifications(
         session.uid,
         session.teacherOwnerUid,

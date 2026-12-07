@@ -627,7 +627,7 @@ export function StudentWorkspace({
       return;
     }
     if (notif.targetTab === 'CHAT' || notif.category === 'CHAT_PRIVAT' || notif.category === 'CHAT_KELAS') {
-      handleSelectTab('CHAT');
+      handleSelectTab('BERANDA');
       return;
     }
     if (notif.targetTab === 'TUGAS' || notif.category === 'TUGAS') {
@@ -689,16 +689,6 @@ export function StudentWorkspace({
       badgeCount: pendingActionItems.filter((i) => i.targetTab === 'UH').length,
     },
     { id: 'MATERI', label: 'Materi Belajar', shortLabel: 'Materi', icon: 'materi' },
-    ...(visibleTahfidzTargets.length > 0
-      ? [
-          {
-            id: 'HAFALAN' as const,
-            label: visibleTahfidzTargets[0].menuTitle || "Setoran Hafalan Qur'an",
-            shortLabel: 'Hafalan',
-            icon: 'hafalan',
-          },
-        ]
-      : []),
     ...(visibleSeasonalPrograms.length > 0
       ? [
           {
@@ -712,13 +702,6 @@ export function StudentWorkspace({
           },
         ]
       : []),
-    {
-      id: 'CHAT',
-      label: 'Diskusi & Chat',
-      shortLabel: 'Chat',
-      icon: 'chat',
-      badgeCount: chatUnreadTotal,
-    },
     { id: 'PROFIL', label: 'Profil Saya', shortLabel: 'Profil', icon: 'profil' },
   ];
 
@@ -819,6 +802,17 @@ export function StudentWorkspace({
   return (
     <MotionConfig reducedMotion="user">
     <div className="min-h-screen bg-[#f4efdf] text-[#14274e]">
+      <a
+        href="https://wa.me/6285213735591"
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="Hubungi Guru PAI lewat WhatsApp"
+        className="fixed bottom-24 right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-[#25D366] text-white shadow-lg active:scale-95 lg:bottom-6"
+      >
+        <svg viewBox="0 0 24 24" className="h-7 w-7" fill="currentColor" aria-hidden="true">
+          <path d="M19.1 4.9A9.9 9.9 0 0 0 12 2a10 10 0 0 0-8.6 15l-1.4 5 5.1-1.3A10 10 0 0 0 22 12a9.9 9.9 0 0 0-2.9-7.1zM12 20.4a8.3 8.3 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.3 8.3 0 1 1 12 20.4zm4.6-6.2c-.3-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.8 6.8 0 0 1-3.4-3c-.3-.4.3-.4.8-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.7.3-.2.3-.9.9-.9 2.1s.9 2.5 1 2.6c.1.2 1.8 2.8 4.4 3.9 2.6 1 2.6.7 3 .7.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.6-.3z" />
+        </svg>
+      </a>
       {/* Bilah Atas Mobile (disembunyikan saat mode fokus CBT aktif agar header CBT tampil utuh) */}
       <header
         className={`sticky top-0 z-30 border-b border-[#e5decb] bg-[#fffdf8]/95 text-[#14274e] shadow-[0_6px_18px_rgba(20,39,78,0.06)] backdrop-blur-md ${

@@ -558,20 +558,8 @@ export function TeacherWorkspace({
     { id: 'PRESENSI', label: 'Presensi & Jurnal KBM', icon: 'presensi' },
     { id: 'MATERI', label: 'Bab & Bahan Ajar', icon: 'materi' },
     { id: 'TUGAS_UH', label: 'Tugas, Latihan & Ulangan', icon: 'tugas' },
-    {
-      id: 'HAFALAN',
-      label: "Hafalan Qur'an",
-      icon: 'hafalan',
-      badgeCount: tahfidzSubmissions.filter((s) => s.status === 'MENUNGGU_PENILAIAN').length,
-    },
     { id: 'NILAI_RAPOR', label: 'Buku Nilai & Rapor', icon: 'nilai' },
     { id: 'KEGIATAN_SITUASIONAL', label: 'Kegiatan Situasional', icon: 'kegiatan' },
-    {
-      id: 'CHAT',
-      label: 'Ruang Diskusi & Chat',
-      icon: 'chat',
-      badgeCount: chatUnreadTotal,
-    },
     { id: 'SEMESTER_JADWAL', label: 'Semester & Jadwal', icon: 'jadwal' },
     { id: 'PENGATURAN', label: 'Pengaturan & Drive', icon: 'pengaturan' },
   ];
@@ -604,7 +592,7 @@ export function TeacherWorkspace({
 
   const handleNotificationTargetNavigate = (notif: NotificationRecord) => {
     if (notif.targetTab === 'CHAT' || notif.category === 'CHAT_PRIVAT' || notif.category === 'CHAT_KELAS') {
-      handleSelectMenu('CHAT');
+      handleSelectMenu('DASBOR');
       return;
     }
     if (notif.targetTab === 'TUGAS_UH' || notif.category === 'TUGAS' || notif.category === 'UH') {
@@ -1090,7 +1078,7 @@ export function TeacherWorkspace({
                     }
                     tipActionLabel={pendingTahfidzCount > 0 ? 'Nilai Hafalan' : 'Lihat Nilai'}
                     onTipAction={() =>
-                      handleSelectMenu(pendingTahfidzCount > 0 ? 'HAFALAN' : 'NILAI_RAPOR')
+                      handleSelectMenu('NILAI_RAPOR')
                     }
                   />
                 </div>
@@ -1167,7 +1155,7 @@ export function TeacherWorkspace({
                       : 'Seluruh setoran hafalan terpantau'
                   }
                   icon={<ClaySubmissionsIcon />}
-                  onClick={() => handleSelectMenu(pendingTahfidzCount > 0 ? 'HAFALAN' : 'TUGAS_UH')}
+                  onClick={() => handleSelectMenu('TUGAS_UH')}
                 />
               </div>
 
@@ -1181,11 +1169,9 @@ export function TeacherWorkspace({
                   {[
                     { id: 'PRESENSI' as const, label: 'Presensi & Jurnal KBM', icon: 'presensi' },
                     { id: 'TUGAS_UH' as const, label: 'Tugas, Latihan & Ulangan', icon: 'tugas' },
-                    { id: 'HAFALAN' as const, label: "Hafalan Qur'an", icon: 'hafalan' },
                     { id: 'MATERI' as const, label: 'Bab & Bahan Ajar', icon: 'materi' },
                     { id: 'NILAI_RAPOR' as const, label: 'Buku Nilai & Rapor', icon: 'nilai' },
                     { id: 'KEGIATAN_SITUASIONAL' as const, label: 'Kegiatan Situasional', icon: 'kegiatan' },
-                    { id: 'CHAT' as const, label: 'Ruang Diskusi & Chat', icon: 'chat' },
                     { id: 'KELAS_SISWA' as const, label: 'Kelas & Siswa', icon: 'siswa' },
                     { id: 'SEMESTER_JADWAL' as const, label: 'Semester & Jadwal', icon: 'jadwal' },
                   ].map((item) => (
@@ -1950,12 +1936,6 @@ export function TeacherWorkspace({
           { id: 'DASBOR', label: 'Dasbor', icon: 'dasbor' },
           { id: 'TUGAS_UH', label: 'Tugas', icon: 'tugas' },
           { id: 'NILAI_RAPOR', label: 'Nilai', icon: 'nilai' },
-          {
-            id: 'CHAT',
-            label: 'Chat',
-            icon: 'chat',
-            badgeCount: chatUnreadTotal,
-          },
           { id: 'LAINNYA', label: 'Lainnya', icon: 'lainnya' },
         ]}
       />
@@ -1970,7 +1950,6 @@ export function TeacherWorkspace({
         <div className="space-y-2">
           {[
             { id: 'PRESENSI' as const, label: 'Presensi & Jurnal KBM', icon: 'presensi' },
-            { id: 'HAFALAN' as const, label: "Setoran Hafalan Qur'an (Per Jenjang)", icon: 'hafalan' },
             { id: 'KEGIATAN_SITUASIONAL' as const, label: 'Kegiatan Situasional (Non-Rapor)', icon: 'kegiatan' },
             { id: 'KELAS_SISWA' as const, label: 'Kelas & Siswa', icon: 'siswa' },
             { id: 'MATERI' as const, label: 'Bab & Bahan Ajar', icon: 'materi' },
