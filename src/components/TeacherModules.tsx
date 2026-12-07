@@ -2182,7 +2182,15 @@ export function AssessmentsModule({
                 <div className="min-w-0">
                   <p className="font-extrabold text-[#14274e]">{cls.className}</p>
                   <p className="truncate text-[#14274e]/75 tabular-nums">
-                    Batas: {formatWibDateTime(dl?.dueAtIso)}
+                    {ass.type === 'UH' ? 'Batas ulangan' : 'Batas'}:{' '}
+                    {formatWibDateTime(dl?.dueAtIso)}
+                    {ass.type === 'UH' && ass.autoRemedialEnabled && dl?.dueAtIso
+                      ? ` · Remedial s.d. ${formatWibDateTime(
+                          new Date(
+                            Date.parse(dl.dueAtIso) + data.settings.remedialDays * 86400000
+                          ).toISOString()
+                        )}`
+                      : ''}
                   </p>
                 </div>
                 <span className="shrink-0 font-bold text-[#059669] tabular-nums">
@@ -4730,6 +4738,7 @@ export function GradesModule({
 
   // PAS Import Modal (BR-32, FT-33)
   const [pasModalOpen, setPasModalOpen] = useState(false);
+  const [pasInfo, setPasInfo] = useState('');
   const [pasPreview, setPasPreview] = useState<
     Array<{ nis: string; studentId: string; fullName: string; pasScore: number }>
   >([]);
@@ -4833,9 +4842,16 @@ export function GradesModule({
     setCommentInput(existing?.teacherComment || '');
   };
 
+  const isUhScoreModal = Boolean(
+    data.assessments.find((a) => a.assessmentId === selectedAssessmentId)?.type === 'UH'
+  );
   const handleSaveSingleScore = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!scoreModalStudentId || !selectedAssessmentId || !currentClass) return;
+    if (isUhScoreModal) {
+      handlers.onNotify('error', 'Nilai ulangan harian dihitung otomatis oleh sistem dan tidak bisa diisi manual.');
+      return;
+    }
     const ass = classAssessments.find((a) => a.assessmentId === selectedAssessmentId);
     if (!ass) return;
 
@@ -4932,39 +4948,137 @@ export function GradesModule({
     );
   };
 
+  const normalizeImportKey = (k: string) => k.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const pickImportCell = (row: Record<string, unknown>, names: string[]) => {
+    for (const key of Object.keys(row)) {
+      const nk = normalizeImportKey(key);
+      if (names.some((n) => nk === n || nk.startsWith(n))) return row[key];
+    }
+    return undefined;
+  };
+
+  // Satu tab per kelas pada semester aktif, berisi siswa kelas tersebut
+  const pasClassSheets = () =>
+    semesterClasses
+      .slice()
+      .sort((x, y) => x.className.localeCompare(y.className, 'id', { numeric: true }))
+      .map((cls) => ({
+        cls,
+        siswa: data.students
+          .filter((st) => st.activeClassId === cls.classId && !st.deletedAtIso)
+          .sort((p, q) => p.fullName.localeCompare(q.fullName, 'id')),
+      }));
+
+  const pasSheetName = (name: string) => name.replace(/[\\/?*[\]:]/g, '-').slice(0, 31);
+
+  const handleDownloadPasTemplate = () => {
+    const sheetsTemplate = pasClassSheets().filter((x) => x.siswa.length > 0);
+    if (sheetsTemplate.length === 0) {
+      handlers.onNotify('error', 'Belum ada siswa di kelas semester aktif.');
+      return;
+    }
+    const wbTemplate = XLSX.utils.book_new();
+    for (const { cls, siswa } of sheetsTemplate) {
+      const wsTemplate = XLSX.utils.json_to_sheet(
+        siswa.map((st, idx) => ({
+          'Nomor Urut': idx + 1,
+          NIS: String(st.nis ?? ''),
+          'Nama Siswa': st.fullName,
+          Nilai: '',
+        }))
+      );
+      XLSX.utils.book_append_sheet(wbTemplate, wsTemplate, pasSheetName(cls.className));
+    }
+    XLSX.writeFile(wbTemplate, `Template_PAS_${data.activeSemesterId}.xlsx`);
+  };
+
   const handlePasFileSelect = async (file: File) => {
+    setPasInfo('');
+    setPasPreview([]);
+    setPasUnmatched([]);
     try {
-      const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: 'array' });
-      const sheet = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+      let wb: XLSX.WorkBook;
+      if (file.name.toLowerCase().endsWith('.csv')) {
+        const teks = await file.text();
+        const barisPertama = teks.split(/\r?\n/, 1)[0] ?? '';
+        const pemisah =
+          (barisPertama.match(/;/g) ?? []).length > (barisPertama.match(/,/g) ?? []).length
+            ? ';'
+            : ',';
+        wb = XLSX.read(teks, { type: 'string', FS: pemisah });
+      } else {
+        wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      }
 
-      const matched: Array<{ nis: string; studentId: string; fullName: string; pasScore: number }> =
-        [];
-      const unmatched: string[] = [];
+      const daftarKelas = pasClassSheets();
+      const matchedImport: Array<{ nis: string; studentId: string; fullName: string; pasScore: number }> = [];
+      const unmatchedImport: string[] = [];
+      const infoBaris: string[] = [];
 
-      for (const r of rows) {
-        const nisVal = String(r.NIS ?? r.nis ?? r.Nis ?? '').trim();
-        const scoreVal = Number(r.PAS ?? r.Nilai ?? r.nilai ?? r.Score ?? NaN);
-        if (!nisVal) continue;
-        const found = data.students.find((s) => s.nis === nisVal && !s.deletedAtIso);
-        if (!found || Number.isNaN(scoreVal) || scoreVal < 0 || scoreVal > 100) {
-          unmatched.push(`${nisVal} (Nilai: ${String(scoreVal)})`);
-        } else {
-          matched.push({
-            nis: found.nis,
-            studentId: found.studentId,
-            fullName: found.fullName,
+      for (const namaSheet of wb.SheetNames) {
+        const sheet = wb.Sheets[namaSheet];
+        const rowsImport = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+        if (rowsImport.length === 0) continue;
+
+        const kelasSheet =
+          daftarKelas.find((x) => pasSheetName(x.cls.className) === namaSheet) ??
+          (wb.SheetNames.length === 1 && currentClass
+            ? daftarKelas.find((x) => x.cls.classId === currentClass.classId)
+            : undefined);
+        if (!kelasSheet) {
+          unmatchedImport.push(`Tab "${namaSheet}" tidak cocok dengan nama kelas`);
+          continue;
+        }
+
+        const kelasSiswa = new Map(kelasSheet.siswa.map((st) => [String(st.nis ?? ''), st]));
+        let tanpaNis = 0;
+        for (const r of rowsImport) {
+          const nisVal = String(pickImportCell(r, ['nis', 'nomorinduk']) ?? '').trim();
+          if (!nisVal) {
+            tanpaNis++;
+            continue;
+          }
+          const teksNilai = String(
+            pickImportCell(r, ['nilai', 'pas', 'score', 'penilaianakhirsemester']) ?? ''
+          ).trim();
+          const stu = kelasSiswa.get(nisVal);
+          if (!stu) {
+            unmatchedImport.push(`${namaSheet}: ${nisVal} (bukan siswa kelas ini)`);
+            continue;
+          }
+          if (teksNilai === '') {
+            unmatchedImport.push(`${namaSheet}: ${nisVal} (nilai kosong)`);
+            continue;
+          }
+          const scoreVal = Number(teksNilai.replace(',', '.'));
+          if (Number.isNaN(scoreVal) || scoreVal < 0 || scoreVal > 100) {
+            unmatchedImport.push(`${namaSheet}: ${nisVal} (nilai tidak valid)`);
+            continue;
+          }
+          matchedImport.push({
+            nis: stu.nis,
+            studentId: stu.studentId,
+            fullName: stu.fullName,
             pasScore: Math.round(scoreVal * 100) / 100,
           });
         }
+        infoBaris.push(
+          `${namaSheet}: ${rowsImport.length} baris` +
+            (tanpaNis > 0 ? ` (${tanpaNis} tanpa NIS dilewati)` : '')
+        );
       }
-      setPasPreview(matched);
-      setPasUnmatched(unmatched);
+
+      if (infoBaris.length === 0) {
+        setPasInfo('Berkas tidak berisi data. Pastikan baris pertama berisi judul kolom NIS dan Nilai.');
+        return;
+      }
+      setPasPreview(matchedImport);
+      setPasUnmatched(unmatchedImport);
+      setPasInfo(`Terbaca ${infoBaris.join('; ')}.`);
     } catch {
       handlers.onNotify(
         'error',
-        'Berkas nilai Penilaian Akhir Semester tidak dapat dibaca. Periksa kolom NIS dan Nilai.'
+        'Berkas tidak dapat dibaca. Gunakan Excel (.xlsx) atau CSV dengan kolom NIS dan Nilai.'
       );
     }
   };
@@ -5412,6 +5526,11 @@ export function GradesModule({
           </p>
         ) : (
           <form onSubmit={handleSaveSingleScore} className="space-y-3.5">
+            {isUhScoreModal && (
+              <p className="rounded-xl bg-amber-50 p-3 text-xs font-bold text-amber-800">
+                Nilai ulangan harian dihitung otomatis oleh sistem dan tidak bisa diisi manual.
+              </p>
+            )}
             <ThemedSelectButton
               label="Pilih Komponen Tugas / Ulangan"
               value={selectedAssessmentId}
@@ -5444,6 +5563,7 @@ export function GradesModule({
                   required
                   value={rawScoreInput}
                   onChange={(e) => setRawScoreInput(e.target.value)}
+                  disabled={isUhScoreModal}
                   className="min-h-[44px] w-full rounded-2xl border border-[#14274e]/15 bg-[#f4efdf]/35 px-4 text-sm font-bold tabular-nums focus:border-[#059669] focus:bg-white focus:ring-4 focus:ring-[#059669]/12 focus:outline-none"
                 />
               </div>
@@ -5459,6 +5579,7 @@ export function GradesModule({
                     max={100}
                     value={remedialScoreInput}
                     onChange={(e) => setRemedialScoreInput(e.target.value)}
+                    disabled={isUhScoreModal}
                     placeholder="Kosongkan bila tidak remedial"
                     className="min-h-[44px] w-full rounded-2xl border border-[#14274e]/15 bg-[#f4efdf]/35 px-4 text-sm font-bold tabular-nums focus:border-[#059669] focus:bg-white focus:ring-4 focus:ring-[#059669]/12 focus:outline-none"
                   />
@@ -5512,6 +5633,18 @@ export function GradesModule({
           Kurikulum Merdeka.
         </p>
 
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+          <button
+            type="button"
+            onClick={handleDownloadPasTemplate}
+            className="min-h-[40px] rounded-2xl border border-[#14274e]/20 bg-white px-4 text-xs font-bold text-[#14274e]"
+          >
+            Unduh Template (.xlsx)
+          </button>
+          <span className="text-[11px] text-[#14274e]/70">
+            Satu tab per kelas: Nomor Urut, NIS, Nama Siswa, Nilai. Isi kolom Nilai lalu unggah kembali.
+          </span>
+        </div>
         <div className="mt-3">
           <input
             type="file"
@@ -5524,6 +5657,7 @@ export function GradesModule({
           />
         </div>
 
+        {pasInfo && <p className="mt-2 text-xs text-[#14274e]/80">{pasInfo}</p>}
         {pasPreview.length > 0 && (
           <div className="mt-4 rounded-2xl border border-[#14274e]/12 bg-[#f4efdf] p-3 text-xs">
             <p className="font-extrabold text-[#059669]">
@@ -6343,6 +6477,7 @@ export function SettingsDriveBackupModule({
       kkmX,
       kkmXI,
       kkmXII,
+      remedialDays: Math.max(0, Math.min(60, Math.round(Number(form.remedialDays) || 0))),
       predicateAutoFromKkm: isAuto,
       predicateA: predicateAX,
       predicateB: predicateBX,
@@ -6745,6 +6880,21 @@ export function SettingsDriveBackupModule({
                 value={form.kkmXII}
                 onChange={(e) => setForm({ ...form, kkmXII: Number(e.target.value) })}
                 className="min-h-[44px] w-full rounded-2xl border border-[#14274e]/15 bg-[#f4efdf]/35 px-3 text-sm font-bold tabular-nums focus:border-[#059669] focus:bg-white focus:ring-4 focus:ring-[#059669]/12 focus:outline-none"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-bold">
+                Lama Remedial (hari, dihitung dari batas ulangan utama)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={60}
+                value={form.remedialDays}
+                onChange={(e) => setForm({ ...form, remedialDays: Number(e.target.value) })}
+                className="min-h-[44px] w-full rounded-2xl border border-[#14274e]/15 bg-[#f4efdf]/35 px-3 text-sm font-bold tabular-nums focus:border-[#14274e]/40 focus:outline-none"
               />
             </div>
           </div>

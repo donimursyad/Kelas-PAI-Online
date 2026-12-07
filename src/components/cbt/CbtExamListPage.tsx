@@ -43,7 +43,8 @@ export function CbtExamListPage({
   onReviewFinished,
 }: CbtExamListPageProps) {
   const practiceItems = items.filter((it) => it.mode === 'LATIHAN');
-  const uhItems = items.filter((it) => it.mode === 'UH');
+  const utamaItems = items.filter((it) => it.mode === 'UH' && it.attemptKind !== 'REMEDIAL');
+  const remedialItems = items.filter((it) => it.mode === 'UH' && it.attemptKind === 'REMEDIAL');
 
   const renderCard = (item: CbtExamCardItem) => {
   const dueMs = item.deadline?.dueAtIso ? Date.parse(item.deadline.dueAtIso) : NaN;
@@ -115,7 +116,8 @@ export function CbtExamListPage({
 
             {item.deadline?.dueAtIso && !isPractice && (
               <p className="text-[11px] font-semibold text-slate-500 tabular-nums">
-                Batas pengerjaan: {formatWibDateTime(item.deadline.dueAtIso)}
+                {item.attemptKind === 'REMEDIAL' ? 'Batas remedial' : 'Batas pengerjaan'}:{' '}
+                {formatWibDateTime(item.deadline.dueAtIso)}
               </p>
             )}
           </div>
@@ -271,21 +273,38 @@ export function CbtExamListPage({
           <FileCheck2 className="h-4 w-4 text-[#14274e]" />
           <div>
             <h2 className="text-sm font-extrabold text-[#14274e] sm:text-base">
-              Ulangan Harian Resmi ({uhItems.length})
+              Ulangan Harian Resmi ({utamaItems.length})
             </h2>
             <p className="text-xs text-slate-600">
               Evaluasi resmi berbatas waktu dengan pengumpulan otomatis dan masuk nilai rapor.
             </p>
           </div>
         </div>
-        {uhItems.length === 0 ? (
+        {utamaItems.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-xs font-semibold text-slate-600">
             Belum ada jadwal Ulangan Harian pada semester ini.
           </div>
         ) : (
-          <div className="space-y-3">{uhItems.map(renderCard)}</div>
+          <div className="space-y-3">{utamaItems.map(renderCard)}</div>
         )}
       </section>
+
+      {remedialItems.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
+            <FileCheck2 className="h-4 w-4 text-[#14274e]" />
+            <div>
+              <h2 className="text-sm font-extrabold text-[#14274e] sm:text-base">
+                Remedial ({remedialItems.length})
+              </h2>
+              <p className="text-xs text-slate-600">
+                Untuk siswa yang nilai ulangan utamanya di bawah KKM. Batas pengerjaan mengikuti batas remedial.
+              </p>
+            </div>
+          </div>
+          <div className="space-y-3">{remedialItems.map(renderCard)}</div>
+        </section>
+      )}
     </div>
   );
 }

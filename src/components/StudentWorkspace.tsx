@@ -105,6 +105,7 @@ interface StudentWorkspaceProps {
   taskGroups?: TaskGroupRecord[];
   uhQuestions: UhQuestionRecord[]; // Kunci hanya terisi saat pratinjau Owner (simulasi)
   uhAnswerKeys?: import('../types/domain').UhAnswerKeyRecord[];
+  remedialDays?: number;
   ownSubmissions: SubmissionRecord[];
   ownScores: AssessmentScoreRecord[];
   ownUhAttempts: UhAttemptRecord[];
@@ -172,6 +173,7 @@ export function StudentWorkspace({
   taskGroups = [],
   uhQuestions,
   uhAnswerKeys,
+  remedialDays,
   ownSubmissions,
   ownScores,
   ownUhAttempts,
@@ -1561,7 +1563,15 @@ export function StudentWorkspace({
                               {task.isGroupTask
                                 ? `Tugas Berkelompok${grp ? ` • ${grp.groupName}` : ''} · `
                                 : ''}
-                              Tenggat Kelas: {formatWibDateTime(dl?.dueAtIso)}
+                              {task.type === 'UH' ? 'Tenggat Ulangan' : 'Tenggat Kelas'}:{' '}
+                              {formatWibDateTime(dl?.dueAtIso)}
+                              {task.type === 'UH' && task.autoRemedialEnabled && dl?.dueAtIso
+                                ? ` · Remedial s.d. ${formatWibDateTime(
+                                    new Date(
+                                      Date.parse(dl.dueAtIso) + (remedialDays ?? 7) * 86400000
+                                    ).toISOString()
+                                  )}`
+                                : ''}
                             </p>
                             <h3 className="mt-0.5 text-base font-extrabold text-[#14274e]">
                               {task.title}
@@ -1710,6 +1720,7 @@ export function StudentWorkspace({
               deadlines={deadlines}
               uhQuestions={uhQuestions}
               uhAnswerKeys={uhAnswerKeys ?? []}
+              remedialDays={remedialDays}
               ownScores={semesterScores}
               ownUhAttempts={ownUhAttempts}
               ownPracticeAttempts={ownPracticeAttempts}

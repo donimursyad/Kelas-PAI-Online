@@ -45,6 +45,7 @@ interface CbtModuleProps {
   ownScores: AssessmentScoreRecord[];
   ownUhAttempts: UhAttemptRecord[];
   uhAnswerKeys?: import('../../types/domain').UhAnswerKeyRecord[];
+  remedialDays?: number;
   ownPracticeAttempts: PracticeAttemptRecord[];
   onRecordUhAttempt: (
     attempt: UhAttemptRecord,
@@ -113,6 +114,7 @@ export function CbtModule({
   ownScores,
   ownUhAttempts,
   uhAnswerKeys,
+  remedialDays,
   ownPracticeAttempts,
   onRecordUhAttempt,
   onRecordPracticeAttempt,
@@ -329,7 +331,15 @@ export function CbtModule({
         questionCount: effectiveQs.length,
         durationMinutes: ass.durationMinutes || CBT_CONFIG.defaultUhDurationMinutes,
         status,
-        deadline: dl,
+        deadline:
+          attemptKind === 'REMEDIAL' && dl?.dueAtIso
+            ? {
+                ...dl,
+                dueAtIso: new Date(
+                  Date.parse(dl.dueAtIso) + (remedialDays ?? 7) * 86400000
+                ).toISOString(),
+              }
+            : dl,
         isLockedFuture,
         isMethodLuring: ass.uhMethod === 'LURING',
         activeAttempt: relevantAttempt,

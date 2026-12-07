@@ -79,7 +79,7 @@ const CBT_SCHEMA_RETRY_COOLDOWN_MS = 30_000;
 async function getKkmAndPublishFlag(
   assessmentId: string,
   classId: string
-): Promise<{ kkm: number; published: boolean }> {
+): Promise<{ kkm: number; published: boolean; dueAtIso: string | null; remedialDays: number }> {
   const [kelas] = await db
     .select()
     .from(schema.classes)
@@ -110,7 +110,12 @@ async function getKkmAndPublishFlag(
       )
     )
     .limit(1);
-  return { kkm, published: dl ? Boolean(dl.scoresPublished) : true };
+  return {
+    kkm,
+    published: dl ? Boolean(dl.scoresPublished) : true,
+    dueAtIso: dl?.dueAtIso ?? null,
+    remedialDays: pengaturan ? Number(pengaturan.remedialDays ?? 7) : 7,
+  };
 }
 
 // Upaya (ulangan utama atau remedial) yang melewati batas kumpul tanpa dikumpulkan siswa
@@ -1771,6 +1776,35 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
       // 1. Siswa yang sudah pernah mengerjakan ulangan utama tidak boleh memulai ulang.
       // 2. Ulangan utama yang sudah ada upaya tidak bisa dibuka ulang oleh guru.
       // 3. Remedial hanya boleh dimulai setelah ada upaya ulangan utama.
+      if (colName === 'assessmentScores') {
+        const [asesmen] = await db
+          .select({ type: schema.assessments.type })
+          .from(schema.assessments)
+          .where(eq(schema.assessments.assessmentId, String(payload.assessmentId ?? '')))
+          .limit(1);
+        if (asesmen?.type === 'UH') {
+          const [nilaiLama] = await db
+            .select()
+            .from(schema.assessmentScores)
+            .where(eq(schema.assessmentScores.scoreId, docId))
+            .limit(1);
+          const rawBerubah =
+            payload.rawScore !== undefined &&
+            (!nilaiLama || Number(payload.rawScore) !== Number(nilaiLama.rawScore));
+          const remedialBerubah =
+            payload.remedialScore !== undefined &&
+            (!nilaiLama || Number(payload.remedialScore) !== Number(nilaiLama.remedialScore ?? NaN));
+          if (rawBerubah || remedialBerubah) {
+            sendError(
+              res,
+              409,
+              'ERR_RULE_MANUAL_SCORE',
+              'Nilai ulangan harian dihitung otomatis oleh sistem dan tidak bisa diubah manual.'
+            );
+            return;
+          }
+        }
+      }
       if (colName === 'uhAttempts') {
         const incomingKind = String(payload.attemptKind ?? 'UTAMA');
         const incomingStatus = String(payload.status ?? '');
@@ -1795,6 +1829,28 @@ export function createSqlDataRouter(deps: SqlRouterDeps): express.Router {
           );
           const sudahAdaUpaya = upayaUtama.length > 0;
           const isBaru = !riwayat.some((r) => r.attemptId === docId);
+          if (isBaru && (incomingKind === 'UTAMA' || incomingKind === 'REMEDIAL')) {
+            const infoTenggat = await getKkmAndPublishFlag(
+              incomingAssessment,
+              String(payload.classId ?? '')
+            );
+            if (infoTenggat.dueAtIso) {
+              const batasMs =
+                Date.parse(infoTenggat.dueAtIso) +
+                (incomingKind === 'REMEDIAL' ? infoTenggat.remedialDays * 86400000 : 0);
+              if (Date.now() > batasMs + 15000) {
+                sendError(
+                  res,
+                  409,
+                  'ERR_RULE_DEADLINE',
+                  incomingKind === 'REMEDIAL'
+                    ? 'Batas remedial sudah lewat.'
+                    : 'Tenggat ulangan sudah lewat.'
+                );
+                return;
+              }
+            }
+          }
 
           if (incomingKind === 'UTAMA' && incomingStatus === 'DIBATALKAN_GURU') {
             const current = riwayat.find((r) => r.attemptId === docId);
